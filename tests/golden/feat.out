@@ -1,0 +1,340 @@
+
+           R 
+============ 
+           3 
+
+
+           R 
+============ 
+           6 
+
+
+       DOBRO 
+============ 
+          42 
+
+Records affected: 1
+
+           I 
+============ 
+           1 
+           2 
+           3 
+
+Records affected: 3
+Statement failed, SQLSTATE = 42000
+Function PRIV is private to package PK
+After line 14 in file /tmp/feat.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 22
+-commit
+At line 18 in file /tmp/feat.sql
+
+          ID T                                                                                
+============ ================================================================================ 
+          10 CREATE TABLE X1                                                                  
+          15 CREATE INDEX IX1                                                                 
+          20 CREATE INDEX IX2                                                                 
+          25 ALTER TABLE X1                                                                   
+          30 CREATE VIEW VX                                                                   
+          35 DROP VIEW VX                                                                     
+
+Records affected: 6
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-DROP TRIGGER C1 failed
+-Trigger C1 not found
+After line 28 in file /tmp/feat.sql
+Statement failed, SQLSTATE = 42000
+OVERRIDING clause should be used when an identity column defined as 'GENERATED ALWAYS' is present in the INSERT's field list for table table/view EV
+After line 28 in file /tmp/feat.sql
+
+          ID 
+============ 
+           1 
+
+Records affected: 1
+Records affected: 1
+Records affected: 1
+Statement failed, SQLSTATE = 23000
+attempt to store duplicate value (visible to active transactions) in unique index "IX2"
+-Problematic key value is ("A" = 1)
+After line 31 in file /tmp/feat.sql
+Records affected: 0
+Records affected: 1
+
+           A                     B C                    
+============ ===================== ==================== 
+           1                     2 Abc                  
+           2                     4 ABC                  
+
+Records affected: 2
+
+           A                 COUNT 
+============ ===================== 
+           1                     3 
+           2                     1 
+
+Records affected: 2
+
+C                                    COUNT 
+==================== ===================== 
+<null>                                   2 
+Abc                                      2 
+
+Records affected: 2
+
+           A C                    
+============ ==================== 
+           2 ABC                  
+           1 Abc                  
+           1 <null>               
+           1 <null>               
+           1 Abc                  
+          -1 Abc                  
+
+Records affected: 6
+
+           N S                                                  
+============ ================================================== 
+          25 func                                               
+           7 proc                                               
+           8 proc                                               
+
+Records affected: 3
+
+           N 
+============ 
+           1 
+           3 
+           4 
+
+Records affected: 3
+Statement failed, SQLSTATE = HY000
+invalid request BLR at offset 42
+-exception EX not defined
+After line 49 in file /tmp/feat.sql
+Statement failed, SQLSTATE = 42S22
+Dynamic SQL Error
+-SQL error code = -206
+-Column unknown
+-N
+-At line 3, column 8
+At line 56 in file /tmp/feat.sql
+
+S                                                                                                    
+==================================================================================================== 
+exception 1
+EX
+valor 3 de x
+At block line: 2, col: 8                                                 
+EX                                                                                                   
+div 335544321                                                                                        
+conv                                                                                                 
+tab                                                                                                  
+23000                                                                                                
+
+Records affected: 6
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 2, column 71
+-(
+At line 66 in file /tmp/feat.sql
+
+           K                     F 
+============ ===================== 
+           6                   720 
+
+Records affected: 1
+
+           A                     F 
+============ ===================== 
+           1                     1 
+           1                     1 
+           1                     1 
+           2                     2 
+
+Records affected: 4
+Statement failed, SQLSTATE = HY000
+exception 1
+-EX
+-valor del de 1
+-At trigger 'TB' line: 1, col: 88
+After line 77 in file /tmp/feat.sql
+Records affected: 0
+
+           A            A C                    
+============ ============ ==================== 
+           2            9 mudou                
+
+Records affected: 1
+
+           A           D                     B 
+============ =========== ===================== 
+          70 2020-01-01                    140 
+
+
+RDB$GET_CONTEXT                                                                                                                                                                                                                                                 RDB$SET_CONTEXT RDB$GET_CONTEXT                                                                                                                                                                                                                                                 
+=============================================================================================================================================================================================================================================================== =============== =============================================================================================================================================================================================================================================================== 
+SNAPSHOT                                                                                                                                                                                                                                                                      0 <null>                                                                                                                                                                                                                                                          
+
+Records affected: 1
+Records affected: 1
+Records affected: 1
+Records affected: 1
+Records affected: 1
+Records affected: 1
+Records affected: 1
+
+           G            O            V                     R                     D                       P                       C                     N 
+============ ============ ============ ===================== ===================== ======================= ======================= ===================== 
+           1            1           10                     1                     1       0.000000000000000      0.2500000000000000                     1 
+           1            2           20                     2                     2      0.3333333333333333      0.7500000000000000                     1 
+           1            2           30                     2                     2      0.3333333333333333      0.7500000000000000                     2 
+           1            4       <null>                     4                     3       1.000000000000000       1.000000000000000                     2 
+           2            1            5                     1                     1       0.000000000000000      0.5000000000000000                     1 
+           2            3           15                     2                     2       1.000000000000000       1.000000000000000                     2 
+
+Records affected: 6
+
+           G            O            V            L            E            F            Z            X 
+============ ============ ============ ============ ============ ============ ============ ============ 
+           1            1           10       <null>           20           10           10       <null> 
+           1            2           20           10           30           10           20           20 
+           1            2           30           20       <null>           10           30           20 
+           1            4       <null>           30           -1           10       <null>           20 
+           2            1            5       <null>           15            5            5       <null> 
+           2            3           15            5           -1            5           15           15 
+
+Records affected: 6
+
+           G            O                     A                     B                     C                     D 
+============ ============ ===================== ===================== ===================== ===================== 
+           1            1                    10                    30                     6                    20 
+           1            2                    60                    60                     5                    20 
+           1            2                    60                    60                     5                    20 
+           1            4                <null>                    60                     3                    20 
+           2            1                     5                    20                     2                    10 
+           2            3                    15                    20                     1                    10 
+
+Records affected: 6
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 31
+-groups
+At line 87 in file /tmp/feat.sql
+
+           G                     S                 L                     C                      VP                      SD 
+============ ===================== ================= ===================== ======================= ======================= 
+           1                    50 BLOB                     3       66.66666666666667       10.00000000000000 
+==============================================================================
+L:  
+10-20-30
+==============================================================================
+           2                    15 BLOB                     2       25.00000000000000       7.071067811865476 
+==============================================================================
+L:  
+5-15
+==============================================================================
+
+Records affected: 2
+
+             REGR_SLOPE          REGR_INTERCEPT                    CORR               COVAR_POP            REGR_COUNT                 REGR_R2 
+======================= ======================= ======================= ======================= ===================== ======================= 
+      5.714285714285713       5.714285714285717      0.4970958128009600       3.200000000000000                     5      0.2471042471042471 
+
+Records affected: 1
+Statement failed, SQLSTATE = 39000
+Dynamic SQL Error
+-SQL error code = -804
+-Function unknown
+-BIN_XOR_AGG
+After line 89 in file /tmp/feat.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 16
+-values
+At line 91 in file /tmp/feat.sql
+Statement failed, SQLSTATE = 39000
+Dynamic SQL Error
+-SQL error code = -804
+-Function unknown
+-ROLLUP
+After line 91 in file /tmp/feat.sql
+Statement failed, SQLSTATE = 39000
+Dynamic SQL Error
+-SQL error code = -804
+-Function unknown
+-GROUPING
+After line 92 in file /tmp/feat.sql
+
+           G            O            V 
+============ ============ ============ 
+           1            2           20 
+
+Records affected: 1
+
+           G            O            V 
+============ ============ ============ 
+           1            2           20 
+           2            3           15 
+
+Records affected: 2
+
+           G            O            V 
+============ ============ ============ 
+           2            1            5 
+           1            1           10 
+
+Records affected: 2
+
+           G            O            V 
+============ ============ ============ 
+           1            1           10 
+
+Records affected: 1
+
+    MINVALUE MAXVALUE 
+============ ======== 
+           1 b        
+
+Records affected: 1
+
+UNICODE_CHAR ASCII_CHAR ASCII_VAL                  HASH CRYPT_HASH                                                       BASE64_ENCODE BASE64_DECODE HEX_ENCODE       BLOB_APPEND 
+============ ========== ========= ===================== ================================================================ ============= ============= ========== ================= 
+é            A                 65                 26499 BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD YWJj          616263        616263 BLOB 
+==============================================================================
+BLOB_APPEND:  
+ab
+==============================================================================
+
+Records affected: 1
+
+                                                       AT EXTRACT     DATEADD              DATEDIFF EXTRACT    LAST_DAY 
+========================================================= ======= =========== ===================== ======= =========== 
+2024-03-10 BLOB :00.0000 America/Sao_Paulo                     -3 2024-02-29                     60       1 2024-02-29  
+
+Records affected: 1
+
+        ADD                      CAST      CONSTANT      EXTRACT EXTRACT EXTRACT 
+=========== ========================= ============= ============ ======= ======= 
+2024-03-01  2024-01-01 BLOB :00.0000 BLOB :30.1234        123.4      60       5 
+
+Records affected: 1
+
+               DIVIDE                                        DIVIDE                                        DIVIDE                  DIVIDE                                     DIVIDE                                        DIVIDE                                      MULTIPLY          MOD                   POWER                 ROUND                 ROUND                 TRUNC                  CEIL                 FLOOR    SIGN                   ABS                    SQRT 
+===================== ============================================= ============================================= ======================= ========================================== ============================================= ============================================= ============ ======================= ===================== ===================== ===================== ===================== ===================== ======= ===================== ======================= 
+                    0                                           0.3                                       0.33333      0.3333333333333333       0.3333333333333333333333333333333333                                       3.33333                                           0.7           -1       1024.000000000000                 2.350                    -3                 2.900                     2                    -2      -1                   2.5       1.414213562373095 
+
+Records affected: 1
+Statement failed, SQLSTATE = 39000
+Dynamic SQL Error
+-SQL error code = -804
+-Function unknown
+-INITCAP
+After line 99 in file /tmp/feat.sql

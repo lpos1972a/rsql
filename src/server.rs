@@ -38,6 +38,8 @@ pub struct Config {
 }
 
 struct Open {
+    /// Impede que outro processo abra o mesmo banco.
+    _lock: std::fs::File,
     db: Arc<Db>,
     atts: usize,
     stamp: Option<(SystemTime, u64)>,
@@ -132,8 +134,12 @@ impl Server {
             }
             m.remove(&p);
         }
+        if !p.exists() {
+            return Err(gds("io_error").s("open").s(name).gds("io_open_err").gds("random").s("No such file or directory"));
+        }
+        let lock = own(&p)?;
         let db = Db::open(&p, self.cfg.sync, make_key)?;
-        m.insert(p, Open { db: db.clone(), atts: 1, stamp: None });
+        m.insert(p, Open { db: db.clone(), atts: 1, stamp: None, _lock: lock });
         Ok(db)
     }
     fn create(&self, name: &str, cs: u8, owner: &str, overwrite: bool) -> Res<Arc<Db>> {
@@ -151,8 +157,9 @@ impl Server {
             }
         }
         m.remove(&p);
+        let lock = own(&p)?;
         let db = Db::create(&p, cs, owner, self.cfg.sync)?;
-        m.insert(p, Open { db: db.clone(), atts: 1, stamp: None });
+        m.insert(p, Open { db: db.clone(), atts: 1, stamp: None, _lock: lock });
         Ok(db)
     }
     /// Cria um banco a partir de uma cópia feita pelo serviço de backup.
@@ -210,8 +217,20 @@ impl Server {
         }
         db.drop_files()?;
         m.remove(&db.path);
+        let _ = std::fs::remove_file(lock_path(&db.path));
         Ok(())
     }
+}
+fn lock_path(p: &Path) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".lock");
+    s.into()
+}
+/// Bloqueio exclusivo do banco para este processo; some sozinho se o processo morrer.
+fn own(p: &Path) -> Res<std::fs::File> {
+    let f = std::fs::File::create(lock_path(p))?;
+    f.try_lock().map_err(|_| gds("obj_in_use").s(p.display().to_string()))?;
+    Ok(f)
 }
 /// Saída detalhada do gbak, tabela a tabela.
 fn report(verb: &str, c: &crate::catalog::Catalog) -> String {
@@ -513,6 +532,9 @@ struct Conn {
     ids: HashMap<u64, Arc<Blob>>,
     aux: Arc<Mutex<Option<TcpStream>>>,
     svc: VecDeque<u8>,
+    /// Requisições BLR compiladas e o que cada uma ainda tem a entregar.
+    requests: HashMap<u32, (crate::blr::Request, Arc<Prepared>, u32, Option<Cursor>)>,
+    formats: crate::wire::Requests,
 }
 
 fn serve_client(srv: &Arc<Server>, login: Login, r: In, w: Sender, sock: TcpStream) -> io::Result<()> {
@@ -522,8 +544,11 @@ fn serve_client(srv: &Arc<Server>, login: Login, r: In, w: Sender, sock: TcpStre
     let cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::default();
     let queued = Arc::new(AtomicUsize::new(0));
     let (c2, q2) = (cancel.clone(), queued.clone());
+    let formats = crate::wire::Requests::default();
+    let f2 = formats.clone();
     std::thread::Builder::new().name("reader".into()).spawn(move || {
         let mut rd = Reader::new(r, proto);
+        rd.requests = f2;
         loop {
             let p = rd.next(&mut |k| {
                 if let (2 | 3, Some(f)) = (k, lock(&c2).as_ref()) {
@@ -545,7 +570,7 @@ fn serve_client(srv: &Arc<Server>, login: Login, r: In, w: Sender, sock: TcpStre
     })?;
     let mut c = Conn {
         srv: srv.clone(), att: None, login, w: Arc::new(Mutex::new(w)), sock, o: Out::default(), next: 1, last_stmt: 0, last_blob: 0, txs: HashMap::new(), stmts: HashMap::new(),
-        blobs: HashMap::new(), ids: HashMap::new(), aux: Arc::default(), svc: VecDeque::new(),
+        blobs: HashMap::new(), ids: HashMap::new(), aux: Arc::default(), svc: VecDeque::new(), requests: HashMap::new(), formats,
     };
     let r = loop {
         let idle = c.att.as_ref().map_or(0, |a| a.idle_timeout.get());
@@ -640,6 +665,10 @@ impl Conn {
                 Ok(()) => return,
                 Err(e) => Err(e),
             },
+            Packet::Request { op, req, tx, args } => match self.request(op, req, tx, args) {
+                Ok(()) => return,
+                Err(e) => Err(e),
+            },
             p => self.simple(p),
         };
         match r {
@@ -660,7 +689,7 @@ impl Conn {
         if self.next >= LAST {
             self.next = 1;
         }
-        while self.txs.contains_key(&self.next) || self.stmts.contains_key(&self.next) || self.blobs.contains_key(&self.next) {
+        while self.txs.contains_key(&self.next) || self.stmts.contains_key(&self.next) || self.blobs.contains_key(&self.next) || self.requests.contains_key(&self.next) {
             self.next += 1;
         }
         self.next
@@ -1036,6 +1065,27 @@ impl Conn {
                 self.service_start(&spb)?;
                 ok(0)
             }
+            Packet::Compile(b) => {
+                let q = crate::blr::compile(&b).ok_or_else(|| gds("wish_list").gds("random").s("this BLR request"))?;
+                let tx = self.att()?.begin(&TxOpts::default())?;
+                let p = self.att()?.prepare(&tx, &q.sql);
+                self.att()?.rollback(&tx);
+                let h = self.handle();
+                lock(&self.formats).insert(h, q.msgs.clone());
+                self.requests.insert(h, (q, p?, 0, None));
+                ok(h)
+            }
+            Packet::Unwind(h) => {
+                if let Some(r) = self.requests.get_mut(&h) {
+                    r.3 = None;
+                }
+                ok(0)
+            }
+            Packet::Release(h) => {
+                self.requests.remove(&h);
+                lock(&self.formats).remove(&h);
+                ok(0)
+            }
             Packet::Unsupported(w) => unsupported(w),
             _ => Err(gds("wish_list")),
         }
@@ -1368,6 +1418,10 @@ impl Conn {
 
     /// Codifica uma linha no formato pedido.
     fn put_row(&mut self, cols: &[OutCol], row: &[Value], fmt: &[Fmt]) -> Res<()> {
+        self.put_fields(cols, row, fmt, true)
+    }
+    /// Com `map`, os nulos vão em um mapa inicial; sem ele, ocupam o lugar com zeros.
+    fn put_fields(&mut self, cols: &[OutCol], row: &[Value], fmt: &[Fmt], map: bool) -> Res<()> {
         let n = fmt.len().min(row.len());
         let mut nulls = vec![0u8; fmt.len().div_ceil(8)];
         for i in 0..fmt.len() {
@@ -1377,13 +1431,25 @@ impl Conn {
         }
         // Só aproveita a linha inteira: um erro no meio não pode deixar bytes soltos.
         let mut o = Out::default();
-        o.opaque(&nulls);
+        if map {
+            o.opaque(&nulls);
+        }
         let a = self.att()?;
         let (acs, s) = (a.cs.get(), a.sess());
         let mut blobs = vec![];
         for i in 0..n {
             let (v, f, d) = (&row[i], &fmt[i], &cols[i].desc);
             if v.is_null() {
+                if !map {
+                    match f.blr {
+                        14 | 15 => o.opaque(&vec![b' '; f.len]),
+                        25 | 26 => o.opaque(&[0; 16]),
+                        9 | 16 | 17 | 11 | 24 | 27 | 28 | 35 => o.hyper(0),
+                        29 | 30 => o.opaque(&[0; 12]),
+                        31 => o.opaque(&[0; 16]),
+                        _ => o.int(0),
+                    };
+                }
                 continue;
             }
             if f.is_text() {
@@ -1454,6 +1520,78 @@ impl Conn {
     }
 
     // ------------------------------------------------------------ execução
+
+    /// Inicia uma requisição BLR e/ou entrega as mensagens que ela produz.
+    fn request(&mut self, op: i32, h: u32, th: u32, args: Option<Vec<Value>>) -> Res<()> {
+        let (q, p, _, _) = self.requests.get(&h).ok_or_else(|| gds("bad_req_handle"))?;
+        let waits = q.input.is_some() && args.is_none();
+        if op != 26 && !waits {
+            let f = q.input.and_then(|m| q.msgs.get(&m)).cloned().unwrap_or_default();
+            let v = args.unwrap_or_default();
+            let null = |n: &Option<usize>| n.is_some_and(|n| matches!(v.get(n), Some(Value::Int(x, _)) if *x != 0));
+            let vals: Vec<Value> = q.binds.iter().map(|(i, n)| if null(n) { Value::Null } else { v.get(*i).cloned().unwrap_or_default() }).collect();
+            let fmts: Vec<Fmt> = q.binds.iter().filter_map(|(i, _)| f.get(*i).copied()).collect();
+            let mut p = p.clone();
+            let vals = self.incoming(vals, &fmts, &p.params)?;
+            let th = if op == 25 { self.requests[&h].2 } else { th };
+            let tx = self.tx(th)?;
+            let cur = self.att()?.execute(&mut p, &tx, vals)?;
+            if let Some(r) = self.requests.get_mut(&h) {
+                *r = (std::mem::take(&mut r.0), p, th, Some(cur));
+            }
+        } else if op != 26 {
+            if let Some(r) = self.requests.get_mut(&h) {
+                r.2 = th;
+            }
+        }
+        if op != 26 {
+            // A forma combinada responde com um código próprio antes das mensagens.
+            let at = self.o.b.len();
+            put_response(&mut self.o, (op == 74) as u32, 0, &[], None);
+            if matches!(op, 73 | 74) {
+                self.o.b[at..at + 4].copy_from_slice(&72i32.to_be_bytes());
+            }
+        }
+        if !matches!(op, 26 | 73 | 74) {
+            return Ok(());
+        }
+        let Some((q, p, th, cur)) = self.requests.remove(&h) else { return Ok(()) };
+        let r = self.deliver(h, &q, &p, cur);
+        self.requests.insert(h, (q, p, th, None));
+        r
+    }
+    fn deliver(&mut self, h: u32, q: &crate::blr::Request, p: &Prepared, cur: Option<Cursor>) -> Res<()> {
+        use crate::blr::From;
+        let mut cur = cur.ok_or_else(|| gds("req_sync"))?;
+        let f = q.msgs.get(&q.output).cloned().unwrap_or_default();
+        let blank = OutCol { desc: Desc::new(Ty::Long), name: String::new(), alias: String::new(), relation: String::new(), rel_alias: String::new(), owner: String::new() };
+        let mut cols = vec![blank; f.len()];
+        for (i, x) in &q.row {
+            if let (From::Col(c), Some(o)) = (x, cols.get_mut(*i)) {
+                o.desc = p.cols[*c].desc;
+            }
+        }
+        loop {
+            let row = cur.next(self.att()?)?;
+            let mut out = vec![Value::Null; f.len()];
+            for (i, x) in if row.is_some() { &q.row } else { &q.tail } {
+                let v = match (x, &row) {
+                    (From::Const(v), _) => v.clone(),
+                    (From::Col(c), Some(r)) => r[*c].clone(),
+                    (From::Null(c), Some(r)) => Value::Int(if r[*c].is_null() { -1 } else { 0 }, 0),
+                    _ => Value::Null,
+                };
+                if let Some(o) = out.get_mut(*i) {
+                    *o = v;
+                }
+            }
+            self.o.int(25).int(h as i32).int(0).int(0).int(q.output as i32).int(row.is_some() as i32);
+            self.put_fields(&cols, &out, &f, false)?;
+            if row.is_none() {
+                return Ok(());
+            }
+        }
+    }
 
     fn sql_response(&mut self, row: Option<Vec<u8>>) {
         self.o.int(78).int(row.is_some() as i32);

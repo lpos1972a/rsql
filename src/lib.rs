@@ -2,6 +2,7 @@
 
 pub mod agg;
 pub mod ast;
+pub mod blr;
 pub mod catalog;
 pub mod charset;
 pub mod compile;

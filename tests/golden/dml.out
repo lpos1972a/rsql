@@ -1,0 +1,228 @@
+Statement failed, SQLSTATE = 23000
+violation of PRIMARY or UNIQUE KEY constraint "PK" on table "T"
+-Problematic key value is ("ID" = 1)
+After line 5 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint INTEG_2 on view or table T
+-At trigger 'CHECK_1'
+After line 6 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 23000
+violation of PRIMARY or UNIQUE KEY constraint "INTEG_3" on table "T"
+-Problematic key value is ("C" = 10)
+After line 7 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 22001
+arithmetic exception, numeric overflow, or string truncation
+-string right truncation
+-expected length 10, actual 18
+After line 8 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 23000
+validation error for column "T"."ID", value "*** null ***"
+After line 9 in file /tmp/dml.sql
+
+          ID A                     B            C                     D 
+============ ========== ============ ============ ===================== 
+           1 x                     5           10                    10 
+           2 y                     6           11                    12 
+          11 x                     5       <null>                    10 
+          12 x                     6       <null>                    12 
+
+
+          ID A                     B            C                     D 
+============ ========== ============ ============ ===================== 
+           1 x                     6           10                    12 
+           2 x                     7       <null>                    14 
+          11 x                     5       <null>                    10 
+          12 x                     6       <null>                    12 
+
+
+          ID            B                     D A          
+============ ============ ===================== ========== 
+          20            1                     2 x          
+
+
+           B            B                     D 
+============ ============ ===================== 
+           1           99                   198 
+
+
+          ID            B 
+============ ============ 
+           1            7 
+           2            8 
+          12            7 
+          20          100 
+
+
+          ID A          
+============ ========== 
+          20 x          
+
+
+          ID            B 
+============ ============ 
+           1           50 
+
+
+          ID            B 
+============ ============ 
+          30           50 
+
+
+          ID            B                     D 
+============ ============ ===================== 
+           1            7                    14 
+           2            8                    16 
+          12            7                    14 
+          30           50                   100 
+          40            8                    16 
+
+
+                COUNT 
+===================== 
+                    4 
+
+
+                COUNT 
+===================== 
+                    0 
+
+
+                COUNT 
+===================== 
+                    4 
+
+Statement failed, SQLSTATE = 3B000
+Unable to find savepoint with name A in transaction context
+After line 32 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 23000
+violation of FOREIGN KEY constraint "INTEG_8" on table "F"
+-Foreign key reference target does not exist
+-Problematic key value is ("P" = 9)
+After line 37 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 23000
+violation of FOREIGN KEY constraint "INTEG_9" on table "F"
+-Foreign key references are present for the record
+-Problematic key value is ("ID" = 1)
+After line 37 in file /tmp/dml.sql
+
+          ID            P            Q 
+============ ============ ============ 
+           1            1            2 
+           2            2            1 
+
+
+          ID            P            Q 
+============ ============ ============ 
+           1            1       <null> 
+
+Statement failed, SQLSTATE = 27000
+unsuccessful metadata update
+-DROP TABLE P failed
+-action cancelled by trigger (1) to preserve data integrity
+-Cannot delete PRIMARY KEY being used in FOREIGN KEY definition.
+After line 44 in file /tmp/dml.sql
+
+          ID            X 
+============ ============ 
+           1            1 
+           2            2 
+          50            3 
+
+Statement failed, SQLSTATE = 42000
+OVERRIDING clause should be used when an identity column defined as 'GENERATED ALWAYS' is present in the INSERT's field list for table table/view GA
+After line 50 in file /tmp/dml.sql
+
+          ID            X 
+============ ============ 
+         100            1 
+           7            7 
+         105            2 
+
+
+           NEXT_VALUE                GEN_ID                GEN_ID 
+===================== ===================== ===================== 
+                    6                     3                     2 
+
+
+           NEXT_VALUE 
+===================== 
+                  100 
+
+
+               GEN_ID 
+===================== 
+                    7 
+
+Statement failed, SQLSTATE = 23000
+validation error for column "TD"."A", value "200"
+After line 55 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 23000
+validation error for column "TD"."A", value "*** null ***"
+After line 55 in file /tmp/dml.sql
+
+           A            B 
+============ ============ 
+           3            4 
+
+
+          ID                 T                 B 
+============ ================= ================= 
+           1 BLOB  BLOB 
+==============================================================================
+T:  
+texto longo
+==============================================================================
+==============================================================================
+B:  
+BLOB display set to subtype 1. This BLOB: subtype = 0
+==============================================================================
+
+
+          ID CAST                          OCTET_LENGTH     CONCATENATION 
+============ ==================== ===================== ================= 
+           1 texto longo                             11 BLOB 
+==============================================================================
+CONCATENATION:  
+texto longo!
+==============================================================================
+
+
+          ID 
+============ 
+           1 
+
+
+          ID 
+============ 
+           2 
+
+
+          ID            B 
+============ ============ 
+           2            8 
+          12            7 
+          30            1 
+
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint  on view or table V
+-At trigger 'CHECK_7'
+After line 61 in file /tmp/dml.sql
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint  on view or table V
+-At trigger 'CHECK_6'
+After line 61 in file /tmp/dml.sql
+
+          ID            B 
+============ ============ 
+           2            8 
+          12            7 
+          60           10 
+
+Statement failed, SQLSTATE = 42000
+cannot update read-only view V2
+After line 62 in file /tmp/dml.sql
+
+           X            Y 
+============ ============ 
+           2            2 
+

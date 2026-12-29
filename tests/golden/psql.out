@@ -1,0 +1,221 @@
+
+           I S                    
+============ ==================== 
+           1 v1                   
+           2 v2                   
+           3 v3                   
+
+
+           R 
+============ 
+          11 
+
+
+           R 
+============ 
+           3 
+
+Statement failed, SQLSTATE = 07001
+Dynamic SQL Error
+-Input parameter mismatch for procedure SOMA
+After line 11 in file /tmp/psql.sql
+
+                  FAT                   FAT 
+===================== ===================== 
+              3628800   2432902008176640000 
+
+
+          ID            V 
+============ ============ 
+           1            6 
+
+
+M                                                                                                                                                                                                        
+======================================================================================================================================================================================================== 
+I-/1                                                                                                                                                                                                     
+I-/11                                                                                                                                                                                                    
+U1/6                                                                                                                                                                                                     
+D11/-                                                                                                                                                                                                    
+
+
+           A B          
+============ ========== 
+           1 6          
+
+Statement failed, SQLSTATE = HY000
+exception 1
+-EX1
+-erro x e 5
+-At block line: 1, col: 24
+After line 21 in file /tmp/psql.sql
+Statement failed, SQLSTATE = HY000
+exception 2
+-EX2
+-outra msg
+-At block line: 1, col: 24
+After line 22 in file /tmp/psql.sql
+
+R                                                  
+================================================== 
+peguei 335544517 -836 HY000                        
+
+
+R                                                                                
+================================================================================ 
+335544321 -802 22012                                                             
+
+
+R                                                                                
+================================================================================ 
+dup                                                                              
+
+
+R                                                                                
+================================================================================ 
+dup2                                                                             
+
+
+           N 
+============ 
+           1 
+
+
+           N 
+============ 
+           5 
+           4 
+           2 
+           3 
+           1 
+
+
+           N 
+============ 
+           1 
+           1 
+Statement failed, SQLSTATE = HY004
+Dynamic SQL Error
+-SQL error code = -804
+-Data type unknown
+-At block line: 1, col: 169
+After line 29 in file /tmp/psql.sql
+
+
+           N 
+============ 
+           1 
+           2 
+
+Statement failed, SQLSTATE = 42S02
+Dynamic SQL Error
+-SQL error code = -204
+-Table unknown
+-NADA
+-At line 1, column 15
+-At block line: 1, col: 24
+At line 32 in file /tmp/psql.sql
+
+           N 
+============ 
+           8 
+         101 
+
+
+           N 
+============ 
+           1 
+           2 
+           4 
+           5 
+
+
+           N 
+============ 
+           0 
+
+
+          F1 
+============ 
+          16 
+
+
+           X 
+============ 
+           7 
+
+
+           X 
+============ 
+           7 
+
+Statement failed, SQLSTATE = 42000
+Function PRIV is private to package PK
+After line 39 in file /tmp/psql.sql
+Statement failed, SQLSTATE = 23000
+violation of PRIMARY or UNIQUE KEY constraint "INTEG_2" on table "T"
+-Problematic key value is ("ID" = 1)
+-At procedure 'ERRO' line: 1, col: 32
+At procedure 'ERRO2' line: 1, col: 33
+After line 40 in file /tmp/psql.sql
+Statement failed, SQLSTATE = 42S22
+unsuccessful metadata update
+-CREATE TRIGGER BAD failed
+-Dynamic SQL Error
+-SQL error code = -206
+-Column unknown
+-NEW.NADA
+-At line 1, column 49
+After line 41 in file /tmp/psql.sql
+Statement failed, SQLSTATE = 42S22
+unsuccessful metadata update
+-CREATE PROCEDURE BAD2 failed
+-Dynamic SQL Error
+-SQL error code = -206
+-Column unknown
+-X
+-At line 1, column 32
+After line 42 in file /tmp/psql.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 58
+-;
+At line 44 in file /tmp/psql.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-cannot delete
+-PROCEDURE ERRO
+-there are 1 dependencies
+After line 44 in file /tmp/psql.sql
+
+           R 
+============ 
+           8 
+
+
+                  FAT 
+===================== 
+                   -1 
+
+
+           A 
+============ 
+           5 
+
+
+V          
+========== 
+Statement failed, SQLSTATE = 22001
+arithmetic exception, numeric overflow, or string truncation
+-string right truncation
+-expected length 10, actual 11
+-At block line: 1, col: 47
+After line 49 in file /tmp/psql.sql
+
+           B 
+============ 
+Statement failed, SQLSTATE = 07002
+Dynamic SQL Error
+-SQLDA error
+-No SQLDA for input values provided
+After line 50 in file /tmp/psql.sql

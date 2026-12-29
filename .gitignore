@@ -1,3 +1,5 @@
 target/
 *.fdb
 *.wal.*
+__pycache__/
+*.fdb.lock

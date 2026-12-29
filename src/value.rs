@@ -19,7 +19,7 @@ pub struct Blob {
     pub data: Vec<u8>,
 }
 
-static BLOB_ID: AtomicU64 = AtomicU64::new(1);
+static BLOB_ID: AtomicU64 = AtomicU64::new(1 << 32 | 1);
 
 impl Blob {
     pub fn make(sub: i16, cs: u8, data: Vec<u8>) -> Arc<Blob> {

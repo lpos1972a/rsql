@@ -368,9 +368,13 @@ pub fn parse_blr(b: &[u8]) -> Option<Vec<Fmt>> {
 /// Lê uma mensagem compacta: mapa de nulos e os campos não nulos.
 pub fn read_message(r: &mut In, f: &[Fmt]) -> io::Result<Vec<Value>> {
     let nulls = if f.is_empty() { vec![] } else { r.opaque(f.len().div_ceil(8))? };
+    read_fields(r, f, &nulls)
+}
+/// Campos em sequência; as mensagens de requisições BLR não têm mapa de nulos.
+fn read_fields(r: &mut In, f: &[Fmt], nulls: &[u8]) -> io::Result<Vec<Value>> {
     let mut v = Vec::with_capacity(f.len());
     for (i, x) in f.iter().enumerate() {
-        if nulls[i / 8] >> (i % 8) & 1 == 1 {
+        if nulls.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1) {
             v.push(Value::Null);
             continue;
         }
@@ -486,6 +490,11 @@ pub enum Packet {
     BatchBpb,
     BatchInfo { stmt: u32, items: Vec<u8>, len: usize },
     Sync,
+    /// Requisições BLR: compilar, iniciar/enviar/receber, parar e liberar.
+    Compile(Vec<u8>),
+    Request { op: i32, req: u32, tx: u32, args: Option<Vec<Value>> },
+    Unwind(u32),
+    Release(u32),
     /// Reconhecido, mas sem suporte: a mensagem diz o quê.
     Unsupported(&'static str),
 }
@@ -498,11 +507,14 @@ pub struct Reader {
     pub proto: u16,
     /// Formato dos lotes em aberto, por instrução.
     batches: HashMap<u32, Vec<Fmt>>,
+    pub requests: Requests,
 }
+/// Mensagens de cada requisição BLR compilada, partilhadas entre a leitura e a execução.
+pub type Requests = std::sync::Arc<std::sync::Mutex<HashMap<u32, HashMap<u8, Vec<Fmt>>>>>;
 
 impl Reader {
     pub fn new(r: In, proto: u16) -> Reader {
-        Reader { r, proto, batches: HashMap::new() }
+        Reader { r, proto, batches: HashMap::new(), requests: Default::default() }
     }
     fn blr(&mut self) -> io::Result<(Vec<Fmt>, bool)> {
         let b = self.r.bytes()?;
@@ -742,9 +754,24 @@ impl Reader {
                 }
                 22 => {
                     r.int()?;
-                    r.bytes()?;
-                    Unsupported("BLR request (op_compile)")
+                    Compile(r.bytes()?)
                 }
+                23..=26 | 73 | 74 => {
+                    let req = r.uint()?;
+                    r.int()?;
+                    let tx = r.uint()?;
+                    let msg = r.int()? as u8;
+                    r.int()?;
+                    let args = if matches!(op, 24 | 25 | 74) {
+                        let f = crate::store::lock(&self.requests).get(&req).and_then(|m| m.get(&msg)).cloned().ok_or_else(|| bad("unknown request"))?;
+                        Some(read_fields(&mut self.r, &f, &[])?)
+                    } else {
+                        None
+                    };
+                    Request { op, req, tx, args }
+                }
+                27 => Unwind(r.uint()?),
+                28 => Release(r.uint()?),
                 55 => {
                     r.int()?;
                     r.int()?;

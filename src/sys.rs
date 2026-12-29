@@ -220,7 +220,26 @@ fn out_has(text: &str, n: &str) -> bool {
 pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
     let cat = a.catalog();
     let mut out: Vec<Row> = vec![];
-    let mut put = |v: Cols| out.push(sys_row(rel, &v));
+    let mut put = |mut v: Cols| {
+        // Quem lê os metadados testa o BLR para saber se há código; aqui ele é só um marcador.
+        for i in 0..v.len() {
+            let Some(b) = v[i].0.strip_suffix("_SOURCE").filter(|_| !v[i].1.is_null()) else { continue };
+            let blr = match b {
+                "RDB$VIEW" => "RDB$VIEW_BLR",
+                "RDB$DEFAULT" => "RDB$DEFAULT_VALUE",
+                "RDB$VALIDATION" => "RDB$VALIDATION_BLR",
+                "RDB$COMPUTED" => "RDB$COMPUTED_BLR",
+                "RDB$EXPRESSION" => "RDB$EXPRESSION_BLR",
+                "RDB$CONDITION" => "RDB$CONDITION_BLR",
+                "RDB$TRIGGER" => "RDB$TRIGGER_BLR",
+                "RDB$PROCEDURE" => "RDB$PROCEDURE_BLR",
+                "RDB$FUNCTION" => "RDB$FUNCTION_BLR",
+                _ => continue,
+            };
+            v.push((blr, Value::Blob(crate::value::Blob::make(2, 1, vec![5, 76]))));
+        }
+        out.push(sys_row(rel, &v))
+    };
     let sysrel = system_relations();
     let snap = f.ctx.snap();
     match rel.name.as_str() {
@@ -272,7 +291,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                         ("RDB$FIELD_ID", n(c.id as i32)),
                         ("RDB$DESCRIPTION", os(&c.comment)),
                         ("RDB$SYSTEM_FLAG", n(sys as i32)),
-                        ("RDB$NULL_FLAG", flag(c.not_null)),
+                        ("RDB$NULL_FLAG", flag(c.not_null && !c.domain.as_ref().and_then(|d| cat.domains.get(d)).is_some_and(|d| d.not_null))),
                         ("RDB$DEFAULT_SOURCE", c.default.as_ref().map_or(Value::Null, |d| s(format!("default {d}")))),
                         ("RDB$COLLATION_ID", if c.collate.is_some() { n(c.desc.coll.id) } else { Value::Null }),
                         ("RDB$GENERATOR_NAME", c.identity.as_ref().map_or(Value::Null, |i| s(&i.generator))),

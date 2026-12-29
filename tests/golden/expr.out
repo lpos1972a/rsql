@@ -1,0 +1,389 @@
+
+ADD                             2
+MULTIPLY                                                                  3.0
+DIVIDE                          2
+DIVIDE                                                                    2.5
+DIVIDE                          3.500000000000000
+DIVIDE                          -2
+ADD                             2.25
+MULTIPLY                                                              6.28318
+MULTIPLY                        10000000000
+ADD                             9223372036854775807
+
+
+
+Statement failed, SQLSTATE = 22003
+Integer overflow.  The result of an integer operation caused the most significant bit of the result to carry.
+After line 3 in file /tmp/expr.sql
+
+Statement failed, SQLSTATE = 22012
+arithmetic exception, numeric overflow, or string truncation
+-Integer divide by zero.  The code attempted to divide an integer value by an integer divisor of zero.
+After line 4 in file /tmp/expr.sql
+
+Statement failed, SQLSTATE = 22012
+arithmetic exception, numeric overflow, or string truncation
+-Floating-point divide by zero.  The code attempted to divide a floating-point value by zero.
+After line 5 in file /tmp/expr.sql
+
+CONCATENATION                   ab
+CONCATENATION                   x1
+CONCATENATION                   <null>
+CONCATENATION                   12
+
+
+
+UPPER                           áéB
+LOWER                           ÁÉb
+CHAR_LENGTH                     4
+OCTET_LENGTH                    4
+BIT_LENGTH                      32
+
+
+
+SUBSTRING                       bcd
+SUBSTRING                       
+SUBSTRING                       ab
+
+
+
+TRIM                            a
+TRIM                            axx
+TRIM                            b
+TRIM                            a
+
+
+
+POSITION                        3
+POSITION                        6
+LEFT                            ab
+RIGHT                           bc
+REVERSE                         cba
+
+
+
+LPAD                            xyxya
+RPAD                            a    
+REPLACE                         a--b--
+OVERLAY                         aZZef
+
+
+
+ASCII_CHAR                      A
+ASCII_VAL                       97
+UNICODE_CHAR                    á  
+UNICODE_VAL                     225
+HASH                            26499
+
+
+
+ABS                             3
+ABS                             3.5
+SIGN                            -1
+MOD                             1
+POWER                           1024.000000000000
+SQRT                            4.000000000000000
+EXP                             1.000000000000000
+LN                              0.000000000000000
+LOG                             3.000000000000000
+LOG10                           3.000000000000000
+
+
+
+ROUND                           3
+ROUND                           -3
+ROUND                           1.2300
+TRUNC                           1.900
+TRUNC                           -1
+CEIL                            2
+CEILING                         -1
+FLOOR                           1
+FLOOR                           -2
+
+
+
+SIN                             0.000000000000000
+COS                             1.000000000000000
+TAN                             0.000000000000000
+ASIN                            0.000000000000000
+ACOS                            0.000000000000000
+ATAN                            0.000000000000000
+ATAN2                           0.000000000000000
+COT                             0.6420926159343306
+SINH                            0.000000000000000
+COSH                            1.000000000000000
+TANH                            0.000000000000000
+PI                              3.141592653589793
+
+
+
+BIN_AND                         8
+BIN_OR                          14
+BIN_XOR                         6
+BIN_NOT                         -6
+BIN_SHL                         16
+BIN_SHR                         4
+
+
+
+MAXVALUE                        5
+MINVALUE                        1
+MAXVALUE                        b
+MINVALUE                        1.5
+
+
+
+COALESCE                        2
+CASE                            <null>
+CASE                            1
+CASE                            s  
+DECODE                          dois
+
+
+
+CASE                            c
+CASE                            2.5
+
+
+
+CAST                            123
+CAST                            2.00
+CAST                            2.00
+CAST                            1000.000000000000
+CAST                            4
+
+
+
+Statement failed, SQLSTATE = 22018
+conversion error from string "abc"
+After line 21 in file /tmp/expr.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 22 in file /tmp/expr.sql
+
+Statement failed, SQLSTATE = 22001
+arithmetic exception, numeric overflow, or string truncation
+-string right truncation
+-expected length 3, actual 6
+After line 23 in file /tmp/expr.sql
+
+CAST                            12345.678
+CAST                            10000000000.00000
+CAST                            1.500000000000000e-07
+CAST                            TRUE
+
+
+
+CAST                            2024-02-29
+CAST                            2024-02-29
+CAST                            2024-02-29
+CAST BLOB :30.1234
+CAST                            2024-01-02 BLOB :05.0000
+
+
+
+Statement failed, SQLSTATE = 22018
+conversion error from string "2023-02-29"
+After line 26 in file /tmp/expr.sql
+
+ADD                             2024-02-01
+SUBTRACT                        29
+ADD                             2024-01-02 BLOB :00.0000
+ADD BLOB :00.0000
+
+
+
+DATEADD                         2024-02-29
+DATEADD                         2023-12-31 BLOB :00.0000
+DATEADD                         2023-02-28
+DATEADD BLOB :00.0000
+
+
+
+DATEDIFF                        365
+DATEDIFF                        1
+DATEDIFF                        86401
+
+
+
+EXTRACT                         2024
+EXTRACT                         1
+EXTRACT                         126
+EXTRACT                         1
+EXTRACT                         2
+EXTRACT                         30.5000
+EXTRACT                         500.0
+
+
+
+FIRST_DAY                       2024-05-01
+LAST_DAY                        2024-02-29
+LAST_DAY                        2024-12-31
+FIRST_DAY                       2024-05-05
+
+
+
+                                <true>
+                                <false>
+                                <null>
+                                <null>
+                                <false>
+                                <true>
+                                <false>
+                                <true>
+                                <true>
+                                <true>
+
+
+
+                                <true>
+                                <true>
+                                <true>
+                                <true>
+                                <true>
+                                <true>
+                                <true>
+                                <true>
+
+
+
+                                <true>
+                                <true>
+                                <true>
+SUBSTRING                       123
+
+
+
+CAST                                                1.1
+DIVIDE                                0.3333333333333333333333333333333333
+CAST                                                                1E+400
+CAST                                           123456789012345678901234567890
+ADD                                                                    0.3
+
+
+
+MULTIPLY                                                 24691357802469135780
+CAST                                                             1.5000000000
+
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 45
+-&
+At line 38 in file /tmp/expr.sql
+
+CONSTANT                        255
+CONSTANT                        9223372036854775807
+CONSTANT                        -1
+CONSTANT                        4294967295
+
+
+
+CONSTANT                        2024-06-01 BLOB :00.0000 America/Sao_Paulo
+CONSTANT BLOB :00.0000 +03:00
+AT                              2024-06-01 BLOB :00.0000 -03:00
+
+
+
+EXTRACT                         -3
+EXTRACT                         -30
+
+
+
+BASE64_ENCODE                   YWJj
+BASE64_DECODE                   616263
+HEX_ENCODE                      616263
+HEX_DECODE                      616263
+
+
+
+CRYPT_HASH                      BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD
+CRYPT_HASH                      900150983CD24FB0D6963F7D28E17F72
+HASH                            -1035918283
+
+
+
+CHAR_TO_UUID                    A0BF4E4530292A44D4934998C9B439A3
+UUID_TO_CHAR                    A0BF4E45-3029-2A44-D493-4998C9B439A3
+
+
+
+                                <true>
+                                <true>
+CHAR_LENGTH                     36
+
+
+
+NORMALIZE_DECFLOAT                                  1.1
+QUANTIZE                                           1.12
+TOTALORDER                      1
+COMPARE_DECFLOAT                1
+
+
+Statement failed, SQLSTATE = 42S22
+Dynamic SQL Error
+-SQL error code = -206
+-Column unknown
+-NAO_EXISTE
+-At line 1, column 8
+At line 48 in file /tmp/expr.sql
+Statement failed, SQLSTATE = 39000
+Dynamic SQL Error
+-SQL error code = -804
+-Function unknown
+-F
+After line 48 in file /tmp/expr.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-expression evaluation not supported
+-Strings cannot be added or subtracted in dialect 3
+After line 49 in file /tmp/expr.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 14
+-rdb$database
+At line 51 in file /tmp/expr.sql
+
+CONSTANT                        -9223372036854775808
+CONSTANT                                                  9223372036854775808
+CONSTANT                              170141183460469231731687303715884105727
+
+
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-Floating-point overflow.  The exponent of a floating-point operation is greater than the magnitude allowed.
+After line 52 in file /tmp/expr.sql
+
+                                <true>
+                                <false>
+                                <true>
+
+
+
+CONCATENATION                   x  |
+CONCATENATION                     x|
+
+
+
+                                <true>
+                                <true>
+SUBTRACT                        1
+
+
+
+                                <true>
+RDB$SET_CONTEXT                 0
+RDB$GET_CONTEXT                 <null>
+
+
+
+USER                            SYSDBA
+ROLE                            NONE
+CHAR_LENGTH                     6
+
+
