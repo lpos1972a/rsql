@@ -155,6 +155,43 @@ impl Server {
         m.insert(p, Open { db: db.clone(), atts: 1, stamp: None });
         Ok(db)
     }
+    /// Cria um banco a partir de uma cópia feita pelo serviço de backup.
+    fn restore(&self, from: &str, to: &str, replace: bool) -> Res<Arc<Db>> {
+        let (src, dst) = (self.path(from)?, self.path(to)?);
+        if !is_ours(&src) {
+            return Err(gds("random").s(format!("{from} is not an RSQL backup")));
+        }
+        if src == dst {
+            return Err(gds("obj_in_use").s(to));
+        }
+        {
+            let mut m = lock(&self.dbs);
+            if dst.exists() {
+                if !replace {
+                    return Err(gds("random").s(format!("database {to} already exists.  To replace it, use the -REP switch")));
+                }
+                if m.get(&dst).is_some_and(|o| o.atts > 0) {
+                    return Err(gds("obj_in_use").s(to));
+                }
+                if !is_ours(&dst) {
+                    return Err(gds("bad_db_format").s(to));
+                }
+            }
+            // A cópia é aberta à parte, para que uma cópia ruim não destrua o banco atual.
+            let mut tmp = dst.clone().into_os_string();
+            tmp.push(".restore");
+            let tmp = PathBuf::from(tmp);
+            std::fs::copy(&src, &tmp)?;
+            if let Err(e) = Db::open(&tmp, false, make_key) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+            m.remove(&dst);
+            Db::remove_logs(&dst);
+            std::fs::rename(&tmp, &dst)?;
+        }
+        self.open(to)
+    }
     fn release(&self, db: &Arc<Db>) {
         let mut m = lock(&self.dbs);
         let Some(o) = m.get_mut(&db.path) else { return };
@@ -175,6 +212,26 @@ impl Server {
         m.remove(&db.path);
         Ok(())
     }
+}
+/// Saída detalhada do gbak, tabela a tabela.
+fn report(verb: &str, c: &crate::catalog::Catalog) -> String {
+    let mut o = String::new();
+    for d in c.domains.keys() {
+        o += &format!("gbak:    {verb} domain {d}\n");
+    }
+    for r in c.relations.values() {
+        o += &format!("gbak:    {verb} {} {}\n", if r.view.is_some() { "view" } else { "table" }, r.name);
+    }
+    for i in c.indexes.keys() {
+        o += &format!("gbak:    {verb} index {i}\n");
+    }
+    for p in c.procedures.keys() {
+        o += &format!("gbak:    {verb} stored procedure {p}\n");
+    }
+    for p in c.triggers.keys() {
+        o += &format!("gbak:    {verb} trigger {p}\n");
+    }
+    o
 }
 /// Só sobrescreve arquivos que sejam bancos RSQL.
 fn is_ours(p: &Path) -> bool {
@@ -241,7 +298,7 @@ fn handle(srv: &Arc<Server>, s: TcpStream) -> io::Result<()> {
     let peer = s.peer_addr()?;
     s.set_read_timeout(Some(Duration::from_secs(60)))?;
     let mut r = In::new(s.try_clone()?);
-    let mut w = Sender { s: s.try_clone()?, cipher: None };
+    let mut w = Sender { s: s.try_clone()?, cipher: None, deflate: None };
     let Some(l) = authenticate(srv, &mut r, &mut w, peer.ip())? else { return Ok(()) };
     s.set_read_timeout(None)?;
     r.limit = 512 << 20;
@@ -259,7 +316,7 @@ fn authenticate(srv: &Server, r: &mut In, w: &mut Sender, ip: IpAddr) -> io::Res
     r.bytes()?;
     let n = r.uint()?.min(64);
     let id = clumps(&r.bytes()?, false);
-    let mut best = None;
+    let mut best: Option<(u16, i32, i32)> = None;
     for _ in 0..n {
         let v = r.uint()?;
         r.int()?;
@@ -267,11 +324,11 @@ fn authenticate(srv: &Server, r: &mut In, w: &mut Sender, ip: IpAddr) -> io::Res
         let max = r.int()?;
         r.int()?;
         let p = (v & 0x7FFF) as u16;
-        if v & 0x8000 != 0 && (13..=MAX_PROTO).contains(&p) && best.is_none_or(|(b, _)| p > b) {
-            best = Some((p, (max & 0xFF).min(5)));
+        if v & 0x8000 != 0 && (13..=MAX_PROTO).contains(&p) && best.is_none_or(|(b, ..)| p > b) {
+            best = Some((p, (max & 0xFF).min(5), max & 0x100));
         }
     }
-    let Some((proto, kind)) = best else {
+    let Some((proto, kind, zip)) = best else {
         o.int(4);
         w.send(&mut o)?;
         return Ok(None);
@@ -301,16 +358,20 @@ fn authenticate(srv: &Server, r: &mut In, w: &mut Sender, ip: IpAddr) -> io::Res
     };
     let side = srp::Server::new(&user, &salt, &ver);
     let accept = |o: &mut Out, data: &[u8], plugin: &str| {
-        o.int(98).int((0x8000 | proto) as i16 as i32).int(1).int(kind).bytes(data).bytes(plugin.as_bytes()).int(0).bytes(b"");
+        o.int(98).int((0x8000 | proto) as i16 as i32).int(1).int(kind | zip).bytes(data).bytes(plugin.as_bytes()).int(0).bytes(b"");
     };
     let mut challenged = !key.is_empty();
     let data = if challenged { side.challenge() } else { vec![] };
     accept(&mut o, &data, plugin.unwrap_or("Srp256"));
     w.send(&mut o)?;
+    if zip != 0 {
+        r.compress();
+        w.compress();
+    }
 
     let iv = srp::random(24);
     let mut session = None;
-    let mut client = Client { address: ip.to_string(), host: get(4), os_user: get(1), ..Default::default() };
+    let mut client = Client { address: ip.to_string(), host: get(4), os_user: get(1), compressed: zip != 0, ..Default::default() };
     let fail = gds("login");
     let mut tries = 0;
     let user_ok = loop {
@@ -444,6 +505,7 @@ struct Conn {
     o: Out,
     next: u32,
     last_stmt: u32,
+    last_blob: u32,
     txs: HashMap<u32, TxH>,
     stmts: HashMap<u32, StmtH>,
     blobs: HashMap<u32, BlobH>,
@@ -482,7 +544,7 @@ fn serve_client(srv: &Arc<Server>, login: Login, r: In, w: Sender, sock: TcpStre
         }
     })?;
     let mut c = Conn {
-        srv: srv.clone(), att: None, login, w: Arc::new(Mutex::new(w)), sock, o: Out::default(), next: 1, last_stmt: 0, txs: HashMap::new(), stmts: HashMap::new(),
+        srv: srv.clone(), att: None, login, w: Arc::new(Mutex::new(w)), sock, o: Out::default(), next: 1, last_stmt: 0, last_blob: 0, txs: HashMap::new(), stmts: HashMap::new(),
         blobs: HashMap::new(), ids: HashMap::new(), aux: Arc::default(), svc: VecDeque::new(),
     };
     let r = loop {
@@ -603,6 +665,10 @@ impl Conn {
         }
         self.next
     }
+    /// Um identificador inválido quer dizer "o último blob aberto" (envio adiado).
+    fn blob_id(&self, id: u32) -> u32 {
+        if id & LAST == LAST { self.last_blob } else { id }
+    }
     fn stmt_id(&self, id: u32) -> u32 {
         if id & LAST == LAST { self.last_stmt } else { id }
     }
@@ -655,8 +721,21 @@ impl Conn {
             }
             Packet::CommitRetain(h) => self.retain(h, true),
             Packet::RollbackRetain(h) => self.retain(h, false),
-            Packet::PrepareTx(h) => self.tx(h).and_then(|_| ok(0)),
-            Packet::Reconnect => Err(gds("wish_list").gds("random").s("limbo transactions")),
+            Packet::PrepareTx(h, desc) => {
+                let tx = self.tx(h)?;
+                self.close_cursors(&tx);
+                tx.prepare(&desc)?;
+                ok(0)
+            }
+            Packet::Reconnect(id) => {
+                let tx = lock(&self.att()?.db.limbo).get_mut(&id).and_then(|l| l.tx.take());
+                let Some(tx) = tx else {
+                    return Err(gds("no_recon").gds("tra_state").n(id as i32).s("not in limbo"));
+                };
+                let h = self.handle();
+                self.txs.insert(h, TxH { tx, auto: false });
+                ok(h)
+            }
             Packet::AllocStmt => {
                 let mon = self.att()?.db.next_stmt.fetch_add(1, AO::Relaxed);
                 let h = self.handle();
@@ -769,16 +848,19 @@ impl Conn {
                 let h = self.handle();
                 // O identificador nasce com o blob, mas os dados só ficam prontos no fechamento.
                 let id = Blob::make(sub, from, vec![]).id;
+                self.last_blob = h;
                 self.blobs.insert(h, BlobH { data: vec![], pos: 0, write: true, id, sub, cs: from });
                 Ok((h, id, vec![]))
             }
             Packet::OpenBlob { bpb, id } => {
                 let data = if id == 0 { vec![] } else { self.blob_bytes(id, &bpb)? };
                 let h = self.handle();
+                self.last_blob = h;
                 self.blobs.insert(h, BlobH { data, pos: 0, write: false, id, sub: 0, cs: 0 });
                 ok(h)
             }
             Packet::GetSegment(h, n) => {
+                let h = self.blob_id(h);
                 let b = self.blobs.get_mut(&h).filter(|b| !b.write).ok_or_else(|| gds("bad_segstr_handle"))?;
                 // Preenche o buffer com segmentos precedidos de dois bytes de tamanho.
                 let mut out = vec![];
@@ -793,6 +875,7 @@ impl Conn {
                 Ok((st, 0, out))
             }
             Packet::PutSegment(h, d, many) => {
+                let h = self.blob_id(h);
                 let b = self.blobs.get_mut(&h).filter(|b| b.write).ok_or_else(|| gds("bad_segstr_handle"))?;
                 if b.data.len() + d.len() > 1 << 30 {
                     return Err(gds("blobtoobig"));
@@ -810,6 +893,7 @@ impl Conn {
                 ok(0)
             }
             Packet::SeekBlob(h, mode, off) => {
+                let h = self.blob_id(h);
                 let b = self.blobs.get_mut(&h).ok_or_else(|| gds("bad_segstr_handle"))?;
                 let base = match mode {
                     1 => b.pos as i64,
@@ -820,6 +904,7 @@ impl Conn {
                 Ok((0, (b.pos as u64) << 32, vec![]))
             }
             Packet::CloseBlob(h) => {
+                let h = self.blob_id(h);
                 let b = self.blobs.remove(&h).ok_or_else(|| gds("bad_segstr_handle"))?;
                 if b.write {
                     self.remember(Arc::new(Blob { id: b.id, sub: b.sub, cs: b.cs, data: b.data }));
@@ -827,11 +912,12 @@ impl Conn {
                 ok(0)
             }
             Packet::CancelBlob(h) => {
+                let h = self.blob_id(h);
                 self.blobs.remove(&h);
                 ok(0)
             }
             Packet::InfoBlob { blob, items, len } => {
-                let b = self.blobs.get(&blob).ok_or_else(|| gds("bad_segstr_handle"))?;
+                let b = self.blobs.get(&self.blob_id(blob)).ok_or_else(|| gds("bad_segstr_handle"))?;
                 let n = b.data.len();
                 let mut o = Buf::new(len);
                 for i in items {
@@ -1032,6 +1118,10 @@ impl Conn {
         if let Some(a) = &self.att {
             a.cancel.store(false, AO::Relaxed);
             for (_, t) in txs {
+                if t.tx.is_prepared() {
+                    t.tx.abandon();
+                    continue;
+                }
                 a.rollback(&t.tx);
             }
             crate::events::cancel(&a.db.path, a.id, None);
@@ -1151,8 +1241,12 @@ impl Conn {
             let v = match v {
                 Value::Bytes(b) => {
                     // OCTETS permanece binário; o resto está no charset da conexão.
-                    let c = if f.cs == charset::OCTETS || want.get(i).is_some_and(|w| w.cs == charset::OCTETS) { charset::OCTETS } else { cs };
+                    let c = if f.cs == charset::OCTETS && want.get(i).is_none_or(|w| w.is_text() || w.is_blob()) || want.get(i).is_some_and(|w| w.is_text() && w.cs == charset::OCTETS) { charset::OCTETS } else { cs };
                     d.cs = c;
+                    if c == charset::OCTETS {
+                        out.push((Value::Bytes(b), d));
+                        continue;
+                    }
                     Value::Str(charset::decode(c, &b).ok_or_else(|| gds("malformed_string"))?.into())
                 }
                 Value::Int(id, _) if d.is_blob() => {
@@ -1167,6 +1261,11 @@ impl Conn {
                                 let Ty::Blob(s) = w.ty else { continue };
                                 d = Desc { ty: w.ty, cs, ..d };
                                 Value::Blob(Arc::new(Blob { id: b.id, sub: s, cs, data: b.data.clone() }))
+                            }
+                            // Um blob binário entregue a um texto traz os bytes no charset da coluna.
+                            Some(w) if w.is_text() && b.sub == 0 => {
+                                d = Desc { ty: Ty::Blob(1), cs: w.cs, ..d };
+                                Value::Blob(Arc::new(Blob { id: b.id, sub: 1, cs: w.cs, data: b.data.clone() }))
                             }
                             _ => Value::Blob(b),
                         }
@@ -1291,6 +1390,7 @@ impl Conn {
                 let cs = if d.is_text() && (acs == 0 || d.cs <= 1) { d.cs } else { acs };
                 let mut b = match v {
                     Value::Str(t) => charset::encode(cs, t).ok_or_else(|| gds("arith_except").gds("transliteration_failed"))?,
+                    Value::Bytes(b) => b.to_vec(),
                     v => charset::encode(acs, &v.to_text(&s)).unwrap_or_default(),
                 };
                 if b.len() > f.len {
@@ -1736,6 +1836,7 @@ impl Conn {
                 13 => b.put(13, &[1, 6]),
                 14 => b.int(14, 8192),
                 15 | 61 => b.int(i, 2048),
+                16 => lock(&db.limbo).keys().for_each(|id| b.int(16, *id as i32)),
                 17 | 18 => b.big(i, mem),
                 21 | 64 => b.int(i, (size / 8192 + 1) as i32),
                 22 => b.int(22, a.id as i32),
@@ -1846,8 +1947,20 @@ impl Conn {
         while i < spb.len() {
             let t = spb[i];
             // Textos têm tamanho de dois bytes; números ocupam quatro.
-            let text = matches!(t, 5..=12 | 105 | 106 | 125) && matches!(action, 4..=7 | 29);
-            let (from, n) = if text && !matches!(t, 8 | 9 | 13) || matches!(t, 105 | 106) {
+            let text = match action {
+                4..=7 | 29 => matches!(t, 5..=8 | 10..=12 | 125),
+                1 => matches!(t, 5 | 8 | 14..=20),
+                2 => matches!(t, 5 | 8 | 13..=20),
+                20 | 21 => matches!(t, 6 | 7),
+                11 => t == 64,
+                30 => matches!(t, 1..=4),
+                _ => false,
+            };
+            let (from, n) = if t == 107 {
+                (i + 1, 0)
+            } else if t == 12 && action == 2 {
+                (i + 1, 1)
+            } else if text || matches!(t, 105 | 106) {
                 let Some(l) = spb.get(i + 1..i + 3) else { break };
                 (i + 3, u16::from_le_bytes([l[0], l[1]]) as usize)
             } else {
@@ -1857,6 +1970,7 @@ impl Conn {
             i = from + n;
         }
         let text = |t: u8| m.get(&t).map(|v| lossy(v));
+        let num = |t: u8| m.get(&t).map_or(0, |v| v.iter().rev().fold(0u32, |a, x| a << 8 | *x as u32));
         let need_admin = || {
             let ok = self.login.user == "SYSDBA" || self.srv.sec.get(&self.login.user).is_some_and(|u| u.admin);
             if ok { Ok(()) } else { Err(gds("adm_task_denied")) }
@@ -1903,7 +2017,60 @@ impl Conn {
                 }
                 Ok(())
             }
-            1 | 2 | 20 | 21 => unsupported("gbak and nbackup services"),
+            1 | 20 => {
+                need_admin()?;
+                if action == 20 && num(5) != 0 {
+                    return unsupported("incremental nbackup levels");
+                }
+                let (from, to) = (text(106).unwrap_or_default(), text(if action == 1 { 5 } else { 6 }).unwrap_or_default());
+                let p = self.srv.path(&to)?;
+                if p.exists() && !is_ours(&p) {
+                    return Err(gds("random").s(format!("{to} exists and is not an RSQL backup")));
+                }
+                let db = self.srv.open(&from)?;
+                let r = if db.path == p { Err(gds("random").s("cannot back up a database onto itself")) } else { db.backup(&p) };
+                let mut o = format!("gbak:readied database {from} for backup\ngbak:creating file {to}\n");
+                o += &report("writing", &db.catalog());
+                o += "gbak:closing file, committing, and finishing\n";
+                self.srv.release(&db);
+                r?;
+                if m.contains_key(&107) {
+                    self.svc.extend(o.into_bytes());
+                }
+                Ok(())
+            }
+            2 | 21 => {
+                need_admin()?;
+                let (from, to) = (text(if action == 2 { 5 } else { 6 }).unwrap_or_default(), text(106).unwrap_or_default());
+                let db = self.srv.restore(&from, &to, num(108) & 0x1000 != 0)?;
+                let mut o = format!("gbak:opened file {from}\ngbak:created database {to}\n");
+                o += &report("restoring", &db.catalog());
+                o += "gbak:finishing, closing, and going home\n";
+                self.srv.release(&db);
+                if m.contains_key(&107) {
+                    self.svc.extend(o.into_bytes());
+                }
+                Ok(())
+            }
+            // Verificação e limpeza: a leitura do arquivo já confere as somas de verificação.
+            3 | 30 => {
+                need_admin()?;
+                let db = self.srv.open(&text(106).unwrap_or_default())?;
+                db.collect(usize::MAX);
+                let r = db.checkpoint();
+                self.srv.release(&db);
+                r
+            }
+            11 => {
+                need_admin()?;
+                let name = text(106).unwrap_or_default();
+                let db = self.srv.open(&name)?;
+                self.svc.extend(db.statistics().into_bytes());
+                self.srv.release(&db);
+                Ok(())
+            }
+            // Não há arquivo de log: as falhas vão para a saída de erro do processo.
+            12 => need_admin(),
             _ => unsupported("this service action"),
         }
     }

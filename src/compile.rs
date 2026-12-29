@@ -389,7 +389,7 @@ impl<'a> Compiler<'a> {
         if (from.is_text() || from.ty == Ty::Blob(1)) && (to.is_text() || to.ty == Ty::Blob(1)) && from.cs != to.cs && !from.is_blob() {
             // Constantes ASCII têm a mesma forma em qualquer charset.
             let ascii = matches!(&e, Expr::Const(Value::Str(s)) if s.is_ascii());
-            if !ascii && to.cs != charset::OCTETS {
+            if !ascii {
                 e = Expr::Recode(Box::new(e), from.cs, to.cs);
             }
         }

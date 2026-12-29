@@ -155,6 +155,16 @@ pub struct Db {
     pub sync: bool,
     checkpointing: AtomicBool,
     pub closed: AtomicBool,
+    /// Transações preparadas (commit em duas fases) ainda sem desfecho.
+    pub limbo: Mutex<BTreeMap<u64, Limbo>>,
+}
+
+pub struct Limbo {
+    /// Presente quando nenhuma conexão está com a transação.
+    pub tx: Option<Arc<Tx>>,
+    pub desc: Arc<Vec<u8>>,
+    pub since: (i32, u32),
+    data: Vec<u8>,
 }
 
 /// Mantém viva uma visão enquanto houver cursor usando-a.
@@ -174,7 +184,7 @@ impl Drop for SnapGuard {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 macro_rules! rd {
@@ -414,6 +424,26 @@ impl Table {
         Ok(n)
     }
 
+    /// Grava a versão de uma transação recuperada do log, no número de registro original.
+    fn place(&self, db: &Db, tx: u64, recno: u64, row: Option<Row>) -> Result<(), Conflict> {
+        let mut g = wr!(self.data);
+        let t = &mut *g;
+        if t.rows.contains_key(&recno) {
+            drop(g);
+            return self.write(db, Snap { tx, cn: u64::MAX >> 1 }, recno, row);
+        }
+        let Some(row) = row else { return Ok(()) };
+        let keys = t.indexes.iter().map(|i| (i.key)(&row)).collect::<Res<Vec<_>>>()?;
+        t.next = t.next.max(recno + 1);
+        t.rows.insert(recno, Ver { tx, data: Some(row), prev: None });
+        for (ix, k) in t.indexes.iter_mut().zip(keys) {
+            if let Some(k) = k {
+                ix.map.insert((k.into_boxed_slice(), recno));
+            }
+        }
+        Ok(())
+    }
+
     /// Nova versão (`None` = exclusão) sobre o registro `recno`.
     pub fn write(&self, db: &Db, s: Snap, recno: u64, row: Option<Row>) -> Result<(), Conflict> {
         let mut g = wr!(self.data);
@@ -609,6 +639,7 @@ pub struct Tx {
     catalog: Mutex<Option<Arc<Catalog>>>,
     pub savepoints: Mutex<Vec<Savepoint>>,
     done: AtomicBool,
+    prepared: AtomicBool,
 }
 
 impl Tx {
@@ -690,14 +721,63 @@ impl Tx {
             self.finish_rollback();
         }
     }
+    /// Primeira fase do commit em duas fases: grava o que será confirmado e congela a transação.
+    pub fn prepare(&self, desc: &[u8]) -> Res<()> {
+        if self.is_prepared() {
+            return Err(gds("tra_state").n(self.id as i32).s("prepared"));
+        }
+        if lock(&self.catalog).is_some() {
+            return Err(gds("wish_list").gds("random").s("two-phase commit of DDL statements"));
+        }
+        let mut wal = lock(&self.db.wal);
+        let undo = lock(&self.undo).clone();
+        let l = Limbo { tx: None, desc: Arc::new(desc.to_vec()), since: crate::datetime::now_utc(), data: Db::changes(&undo).0 };
+        let mut buf = vec![];
+        l.put(self.id, &mut buf);
+        self.db.append(&mut wal, buf)?;
+        lock(&self.db.limbo).insert(self.id, l);
+        self.prepared.store(true, AO::Release);
+        Ok(())
+    }
+    pub fn is_prepared(&self) -> bool {
+        self.prepared.load(AO::Acquire)
+    }
+    /// Deixa a transação preparada à espera de quem decida seu desfecho.
+    pub fn abandon(self: &Arc<Tx>) {
+        if let Some(l) = lock(&self.db.limbo).get_mut(&self.id) {
+            l.tx = Some(self.clone());
+        }
+    }
     fn finish_rollback(&self) {
+        if self.prepared.swap(false, AO::AcqRel) {
+            let mut wal = lock(&self.db.wal);
+            let mut buf = vec![6];
+            put_u64(&mut buf, self.id);
+            if let Err(e) = self.db.append(&mut wal, buf) {
+                eprintln!("{}: {}", self.db.path.display(), e.message());
+            }
+            lock(&self.db.limbo).remove(&self.id);
+        }
         self.rollback_to(&Savepoint { name: String::new(), undo: 0, effects: 0, catalog: None });
         self.db.end_tx(self.id, DEAD);
     }
 }
+impl Limbo {
+    fn put(&self, id: u64, buf: &mut Vec<u8>) {
+        buf.push(5);
+        put_u64(buf, id);
+        put_u32(buf, self.since.0 as u32);
+        put_u32(buf, self.since.1);
+        put_bytes(buf, &self.desc);
+        put_bytes(buf, &self.data);
+    }
+}
 impl Drop for Tx {
     fn drop(&mut self) {
-        self.rollback();
+        // Uma transação preparada só termina por decisão explícita.
+        if !self.is_prepared() {
+            self.rollback();
+        }
     }
 }
 
@@ -727,6 +807,7 @@ impl Db {
             sync,
             checkpointing: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            limbo: Mutex::default(),
         }
     }
 
@@ -805,6 +886,7 @@ impl Db {
             catalog: Mutex::default(),
             savepoints: Mutex::default(),
             done: AtomicBool::new(false),
+            prepared: AtomicBool::new(false),
         }
     }
 
@@ -905,29 +987,15 @@ impl Db {
         }
     }
 
-    fn commit(self: &Arc<Self>, tx: &Tx) -> Res<()> {
-        let undo = std::mem::take(&mut *lock(&tx.undo));
-        let effects = std::mem::take(&mut *lock(&tx.effects));
-        let new_cat = lock(&tx.catalog).take();
-        let dirty = !undo.is_empty() || new_cat.is_some();
-        if !dirty {
-            if self.gens_dirty.load(AO::Acquire) {
-                let mut wal = lock(&self.wal);
-                self.write_gens(&mut wal)?;
-            }
-            // Transação sem escrita: basta torná-la inativa.
-            wr!(self.tip).set(tx.id, 1);
-            self.end_tx(tx.id, 1);
-            return Ok(());
-        }
+    /// Registros alterados, no formato do log.
+    fn changes(undo: &[Undo]) -> (Vec<u8>, Vec<(Arc<Table>, u64)>) {
         let mut rows: BTreeSet<(u32, u64)> = BTreeSet::new();
         let mut touched: Vec<(Arc<Table>, u64)> = vec![];
-        for u in &undo {
+        for u in undo {
             if rows.insert((u.table.id, u.recno)) {
                 touched.push((u.table.clone(), u.recno));
             }
         }
-        let mut wal = lock(&self.wal);
         let mut buf = vec![];
         for (t, n) in touched.iter().filter(|(t, _)| !t.temp) {
             let d = t.read();
@@ -946,6 +1014,31 @@ impl Db {
                 }
             }
         }
+        (buf, touched)
+    }
+
+    fn commit(self: &Arc<Self>, tx: &Tx) -> Res<()> {
+        let undo = std::mem::take(&mut *lock(&tx.undo));
+        let effects = std::mem::take(&mut *lock(&tx.effects));
+        let new_cat = lock(&tx.catalog).take();
+        let prepared = tx.is_prepared();
+        let dirty = !undo.is_empty() || new_cat.is_some() || prepared;
+        if !dirty {
+            if self.gens_dirty.load(AO::Acquire) {
+                let mut wal = lock(&self.wal);
+                self.write_gens(&mut wal)?;
+            }
+            // Transação sem escrita: basta torná-la inativa.
+            wr!(self.tip).set(tx.id, 1);
+            self.end_tx(tx.id, 1);
+            return Ok(());
+        }
+        let mut wal = lock(&self.wal);
+        let (mut buf, touched) = Self::changes(&undo);
+        if prepared {
+            buf.push(6);
+            put_u64(&mut buf, tx.id);
+        }
         if let Some(c) = &new_cat {
             buf.push(3);
             let j = serde_json::to_vec(&**c).map_err(|e| gds("random").s(e.to_string()))?;
@@ -957,6 +1050,10 @@ impl Db {
             *lock(&tx.undo) = undo;
             *lock(&tx.effects) = effects;
             return Err(e);
+        }
+        if prepared {
+            tx.prepared.store(false, AO::Release);
+            lock(&self.limbo).remove(&tx.id);
         }
         if let Some(c) = new_cat {
             *wr!(self.catalog) = c;
@@ -1065,16 +1162,32 @@ impl Db {
 
     /// Grava um instantâneo consistente e descarta o WAL anterior a ele.
     pub fn checkpoint(self: &Arc<Self>) -> Res<()> {
-        let (snap, cat, gens, seq, tables) = {
+        self.image(None)
+    }
+    /// Cópia consistente do banco em outro arquivo, sem interromper o uso.
+    pub fn backup(self: &Arc<Self>, to: &Path) -> Res<()> {
+        self.image(Some(to))
+    }
+    fn image(self: &Arc<Self>, copy: Option<&Path>) -> Res<()> {
+        let (snap, cat, mut gens, seq, tables) = {
             let mut wal = lock(&self.wal);
-            wal.seq += 1;
-            wal.file = None;
-            wal.bytes = 0;
+            if copy.is_none() {
+                wal.seq += 1;
+                wal.file = None;
+                wal.bytes = 0;
+            }
             let snap = self.take_snap();
             let tables: Vec<_> = rd!(self.tables).values().cloned().collect();
-            (snap, self.catalog(), self.gens_record(), wal.seq, tables)
+            let mut gens = self.gens_record();
+            lock(&self.limbo).iter().for_each(|(id, l)| l.put(*id, &mut gens));
+            (snap, self.catalog(), gens, wal.seq, tables)
         };
-        let mut tmp = self.path.as_os_str().to_owned();
+        if copy.is_some() {
+            // Uma cópia não leva transações pendentes nem depende do log.
+            gens = self.gens_record();
+        }
+        let dest = copy.unwrap_or(&self.path);
+        let mut tmp = dest.as_os_str().to_owned();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
         {
@@ -1116,11 +1229,14 @@ impl Db {
             w.flush()?;
             w.get_ref().sync_all()?;
         }
-        std::fs::rename(&tmp, &self.path)?;
-        if let Some(d) = self.path.parent() {
+        std::fs::rename(&tmp, dest)?;
+        if let Some(d) = dest.parent() {
             if let Ok(d) = File::open(d) {
                 let _ = d.sync_all();
             }
+        }
+        if copy.is_some() {
+            return Ok(());
         }
         let mut old = seq - 1;
         while old > 0 && std::fs::remove_file(self.wal_path(old)).is_ok() {
@@ -1129,6 +1245,35 @@ impl Db {
         Ok(())
     }
 
+    /// Elimina os logs de um banco que vai ser substituído.
+    pub fn remove_logs(path: &Path) {
+        let Some((dir, name)) = path.parent().zip(path.file_name()) else { return };
+        let prefix = format!("{}.wal.", name.to_string_lossy());
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.strip_prefix(&prefix).is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    /// Resumo do banco, no espírito do gstat.
+    pub fn statistics(&self) -> String {
+        let cat = self.catalog();
+        let (oat, next, _) = self.counters();
+        let mut o = format!(
+            "\nDatabase \"{}\"\n\nDatabase header information:\n\tOldest active\t\t{oat}\n\tNext transaction\t{next}\n\tFile size\t\t{}\n\tForce write\t\t{}\n\nAnalyzing database:\n",
+            self.path.display(), self.file_size(), if self.sync { "on" } else { "off" }
+        );
+        for r in cat.relations.values().filter(|r| r.kind == RelKind::Table) {
+            let Some(t) = self.table(r.id) else { continue };
+            o += &format!("{} ({})\n    total records: {}\n", r.name, r.id, t.read().len());
+            for i in cat.indexes.values().filter(|i| i.table == r.name) {
+                let (n, d) = t.index_stats(i.id);
+                o += &format!("    Index {} ({})\n        nodes: {n}, distinct: {d}\n", i.name, i.id);
+            }
+        }
+        o
+    }
     pub fn create(path: &Path, charset: u8, owner: &str, sync: bool) -> Res<Arc<Db>> {
         let db = Arc::new(Db::blank(path, sync));
         let mut g = [0u8; 16];
@@ -1138,11 +1283,7 @@ impl Db {
         let mut cat = Catalog { version: 1, next_id: 128, charset, owner: owner.into(), created: crate::datetime::now_utc(), guid, ..Default::default() };
         cat.roles.insert("RDB$ADMIN".into(), Role { owner: "SYSDBA".into(), comment: None });
         *wr!(db.catalog) = Arc::new(cat);
-        for s in 1..1000 {
-            if std::fs::remove_file(db.wal_path(s)).is_err() && s > 3 {
-                break;
-            }
-        }
+        Self::remove_logs(path);
         db.checkpoint()?;
         Ok(db)
     }
@@ -1222,7 +1363,38 @@ impl Db {
                 }
             }
         }
+        db.revive(st.limbo)?;
         Ok(db)
+    }
+
+    /// Refaz as transações preparadas que o log deixou sem desfecho, com seus bloqueios.
+    fn revive(self: &Arc<Self>, limbo: BTreeMap<u64, Limbo>) -> Res<()> {
+        let bad = || gds("db_corrupt").s(self.path.display().to_string());
+        for (id, mut l) in limbo {
+            {
+                let mut t = wr!(self.tip);
+                while t.base + (t.states.len() as u64) < id {
+                    t.states.push_back(1);
+                }
+            }
+            let tx = Arc::new(self.begin(0, TxMode { read_only: false, timeout: Some(0), read_committed: false, opts: 0 }));
+            let mut r = Rd(&l.data);
+            while !r.0.is_empty() {
+                let op = r.u8().ok_or_else(bad)?;
+                let (t, n) = (r.u32().ok_or_else(bad)?, r.u64().ok_or_else(bad)?);
+                let row = if op == 1 { Some(r.row().ok_or_else(bad)?) } else { None };
+                let Some(t) = self.table(t) else { continue };
+                match t.place(self, tx.id, n, row) {
+                    Err(Conflict::Err(e)) => return Err(e),
+                    Err(_) => return Err(bad()),
+                    Ok(()) => tx.log(&t, n),
+                }
+            }
+            tx.prepared.store(true, AO::Release);
+            l.tx = Some(tx);
+            lock(&self.limbo).insert(id, l);
+        }
+        Ok(())
     }
 
     /// Fecha com instantâneo, para que a próxima abertura não dependa do WAL.
@@ -1252,6 +1424,7 @@ struct Loader {
     catalog: Option<Catalog>,
     gens: HashMap<u32, i64>,
     tables: HashMap<u32, BTreeMap<u64, Row>>,
+    limbo: BTreeMap<u64, Limbo>,
 }
 impl Loader {
     fn apply(&mut self, b: &[u8]) -> Option<()> {
@@ -1270,6 +1443,15 @@ impl Loader {
                 3 => {
                     let n = r.u32()? as usize;
                     self.catalog = Some(serde_json::from_slice(r.take(n)?).ok()?);
+                }
+                5 => {
+                    let id = r.u64()?;
+                    let since = (r.u32()? as i32, r.u32()?);
+                    let (desc, data) = (r.bytes()?.to_vec(), r.bytes()?.to_vec());
+                    self.limbo.insert(id, Limbo { tx: None, desc: Arc::new(desc), since, data });
+                }
+                6 => {
+                    self.limbo.remove(&r.u64()?);
                 }
                 4 => {
                     self.gens.clear();

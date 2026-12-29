@@ -318,7 +318,37 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 }
             }
         }
+        "RDB$TRANSACTIONS" => {
+            for (id, l) in crate::store::lock(&a.db.limbo).iter() {
+                put(vec![
+                    ("RDB$TRANSACTION_ID", Value::Int(*id as i128, 0)),
+                    ("RDB$TRANSACTION_STATE", n(1)),
+                    ("RDB$TIMESTAMP", Value::TsTz(l.since.0, l.since.1, crate::datetime::GMT)),
+                    ("RDB$TRANSACTION_DESCRIPTION", Value::Blob(crate::value::Blob::make(7, 1, l.desc.to_vec()))),
+                ]);
+            }
+        }
         "RDB$INDICES" | "RDB$INDEX_SEGMENTS" => {
+            for x in sys_indices() {
+                if rel.name == "RDB$INDEX_SEGMENTS" {
+                    for (k, c) in x[3].split(',').enumerate() {
+                        put(vec![("RDB$INDEX_NAME", s(x[0])), ("RDB$FIELD_NAME", s(c)), ("RDB$FIELD_POSITION", n(k as i32)), ("RDB$STATISTICS", Value::Double(0.0))]);
+                    }
+                    continue;
+                }
+                let int = |i: usize| x[i].parse::<i32>().map_or(Value::Null, n);
+                put(vec![
+                    ("RDB$INDEX_NAME", s(x[0])),
+                    ("RDB$RELATION_NAME", s(x[1])),
+                    ("RDB$INDEX_ID", int(6)),
+                    ("RDB$UNIQUE_FLAG", int(2)),
+                    ("RDB$SEGMENT_COUNT", int(8)),
+                    ("RDB$INDEX_INACTIVE", int(7)),
+                    ("RDB$INDEX_TYPE", int(4)),
+                    ("RDB$SYSTEM_FLAG", n(1)),
+                    ("RDB$STATISTICS", Value::Double(0.0)),
+                ]);
+            }
             for i in cat.indexes.values() {
                 let r = cat.relations.get(&i.table);
                 let uses = r.and_then(|r| a.table(r, &f.ctx.tx).ok()).map_or(0, |t| t.index_stats(i.id).1);
@@ -341,7 +371,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                     ("RDB$DESCRIPTION", os(&i.comment)),
                     ("RDB$SEGMENT_COUNT", n(i.cols.len() as i32)),
                     ("RDB$INDEX_INACTIVE", n(!i.active as i32)),
-                    ("RDB$INDEX_TYPE", if i.desc { n(1) } else { n(0) }),
+                    ("RDB$INDEX_TYPE", if i.desc { n(1) } else if cat.constraint_of_index(&i.name).is_some() { Value::Null } else { n(0) }),
                     ("RDB$FOREIGN_KEY", os(&fk)),
                     ("RDB$SYSTEM_FLAG", n(0)),
                     ("RDB$EXPRESSION_SOURCE", i.expr.as_ref().map_or(Value::Null, |e| s(format!("({e})")))),
@@ -351,6 +381,18 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
             }
         }
         "RDB$RELATION_CONSTRAINTS" | "RDB$CHECK_CONSTRAINTS" | "RDB$REF_CONSTRAINTS" => {
+            if rel.name == "RDB$RELATION_CONSTRAINTS" {
+                for x in sys_indices().iter().filter(|x| !x[5].is_empty()) {
+                    put(vec![
+                        ("RDB$CONSTRAINT_NAME", s(x[0])),
+                        ("RDB$CONSTRAINT_TYPE", s(x[5])),
+                        ("RDB$RELATION_NAME", s(x[1])),
+                        ("RDB$DEFERRABLE", s("NO")),
+                        ("RDB$INITIALLY_DEFERRED", s("NO")),
+                        ("RDB$INDEX_NAME", s(x[0])),
+                    ]);
+                }
+            }
             for r in cat.relations.values() {
                 for c in &r.constraints {
                     let (t, ix) = match &c.kind {
@@ -884,4 +926,10 @@ fn view_sources(b: &crate::ast::Body, f: &mut dyn FnMut(&str, &str, bool)) {
 /// Tipos dos gatilhos internos que aplicam as ações de uma chave estrangeira.
 fn fk_triggers<'a>(on_update: &'a RefAction, on_delete: &'a RefAction) -> impl Iterator<Item = i32> + 'a {
     [(on_update, 4), (on_delete, 6)].into_iter().filter(|(a, _)| !matches!(a, RefAction::NoAction)).map(|(_, t)| t)
+}
+
+/// Índices das tabelas de sistema: nome, tabela, único, colunas, tipo, restrição, número, inativo e segmentos.
+fn sys_indices() -> &'static Vec<Vec<&'static str>> {
+    static T: std::sync::OnceLock<Vec<Vec<&'static str>>> = std::sync::OnceLock::new();
+    T.get_or_init(|| include_str!("../data/sys_indices.txt").lines().map(|l| l.split(':').collect()).filter(|v: &Vec<&str>| v.len() == 9).collect())
 }

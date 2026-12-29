@@ -1,5 +1,6 @@
 //! Protocolo de rede do Firebird: XDR, cifras, formatos BLR e leitura de pacotes.
 
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use crate::decimal::Dec;
 use crate::value::*;
 use sha2::{Digest, Sha256};
@@ -116,17 +117,29 @@ pub struct In {
     buf: Vec<u8>,
     pos: usize,
     pub cipher: Option<Cipher>,
+    inflate: Option<Decompress>,
+    /// Bytes decifrados ainda por descomprimir.
+    packed: Vec<u8>,
     /// Maior campo aceito; pequeno até a autenticação.
     pub limit: usize,
 }
 impl In {
     pub fn new(s: TcpStream) -> In {
-        In { s, buf: vec![], pos: 0, cipher: None, limit: 64 << 10 }
+        In { s, buf: vec![], pos: 0, cipher: None, inflate: None, packed: vec![], limit: 64 << 10 }
     }
     /// Passa a decifrar, inclusive o que já foi lido mas não consumido.
     pub fn encrypt(&mut self, mut c: Cipher) {
-        c.apply(&mut self.buf[self.pos..]);
+        if self.inflate.is_some() {
+            c.apply(&mut self.packed);
+        } else {
+            c.apply(&mut self.buf[self.pos..]);
+        }
         self.cipher = Some(c);
+    }
+    /// Passa a descomprimir tudo o que vier a seguir.
+    pub fn compress(&mut self) {
+        self.packed = self.buf.split_off(self.pos);
+        self.inflate = Some(Decompress::new(true));
     }
     /// Devolve um código de operação já lido.
     pub fn unread(&mut self, op: i32) {
@@ -136,6 +149,31 @@ impl In {
         self.pos = 0;
     }
     fn fill(&mut self) -> io::Result<()> {
+        if self.inflate.is_none() {
+            return self.receive();
+        }
+        loop {
+            if self.packed.is_empty() {
+                self.receive()?;
+                self.packed = std::mem::take(&mut self.buf);
+            }
+            let Some(z) = &mut self.inflate else { return Err(bad("no decompressor")) };
+            self.buf.resize(32 << 10, 0);
+            self.pos = 0;
+            let (i, o) = (z.total_in(), z.total_out());
+            z.decompress(&self.packed, &mut self.buf, FlushDecompress::Sync).map_err(|_| bad("invalid compressed data"))?;
+            let (i, o) = ((z.total_in() - i) as usize, (z.total_out() - o) as usize);
+            self.packed.drain(..i);
+            self.buf.truncate(o);
+            if o > 0 {
+                return Ok(());
+            }
+            if i == 0 {
+                self.packed.clear();
+            }
+        }
+    }
+    fn receive(&mut self) -> io::Result<()> {
         self.buf.resize(32 << 10, 0);
         let n = self.s.read(&mut self.buf)?;
         self.buf.truncate(n);
@@ -216,9 +254,27 @@ impl Out {
 pub struct Sender {
     pub s: TcpStream,
     pub cipher: Option<Cipher>,
+    pub deflate: Option<Compress>,
 }
 impl Sender {
+    pub fn compress(&mut self) {
+        self.deflate = Some(Compress::new(Compression::fast(), true));
+    }
     pub fn send(&mut self, o: &mut Out) -> io::Result<()> {
+        if let Some(z) = &mut self.deflate {
+            let mut v = Vec::with_capacity(o.b.len() / 2 + 64);
+            let start = z.total_in();
+            // Termina quando tudo foi consumido e a saída não encheu o buffer.
+            loop {
+                v.reserve(4096);
+                let used = (z.total_in() - start) as usize;
+                z.compress_vec(&o.b[used..], &mut v, FlushCompress::Sync).map_err(|_| bad("compression failed"))?;
+                if (z.total_in() - start) as usize == o.b.len() && v.len() < v.capacity() {
+                    break;
+                }
+            }
+            o.b = v;
+        }
         if let Some(c) = &mut self.cipher {
             c.apply(&mut o.b);
         }
@@ -397,8 +453,8 @@ pub enum Packet {
     CommitRetain(u32),
     RollbackRetain(u32),
     /// Primeira fase de commit em duas fases.
-    PrepareTx(u32),
-    Reconnect,
+    PrepareTx(u32, Vec<u8>),
+    Reconnect(u64),
     AllocStmt,
     Prepare { tx: u32, stmt: u32, sql: Vec<u8>, items: Vec<u8>, len: usize },
     Execute(Exec),
@@ -522,16 +578,14 @@ impl Reader {
                 31 => Rollback(r.uint()?),
                 50 => CommitRetain(r.uint()?),
                 86 => RollbackRetain(r.uint()?),
-                32 => PrepareTx(r.uint()?),
+                32 => PrepareTx(r.uint()?, vec![]),
                 51 => {
                     let t = r.uint()?;
-                    r.bytes()?;
-                    PrepareTx(t)
+                    PrepareTx(t, r.bytes()?)
                 }
                 33 => {
                     r.int()?;
-                    r.bytes()?;
-                    Reconnect
+                    Reconnect(r.bytes()?.iter().take(8).rev().fold(0, |a, x| a << 8 | *x as u64))
                 }
                 62 => {
                     r.int()?;
