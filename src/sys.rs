@@ -374,6 +374,11 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                                 put(vec![("RDB$CONSTRAINT_NAME", s(&c.name)), ("RDB$TRIGGER_NAME", s(format!("CHECK_{}", trig + k)))]);
                             }
                         }
+                        ("RDB$CHECK_CONSTRAINTS", ConType::Foreign { trig, on_update, on_delete, .. }) => {
+                            for (k, _) in fk_triggers(on_update, on_delete).enumerate() {
+                                put(vec![("RDB$CONSTRAINT_NAME", s(&c.name)), ("RDB$TRIGGER_NAME", s(format!("CHECK_{}", trig + k as u32)))]);
+                            }
+                        }
                         ("RDB$CHECK_CONSTRAINTS", ConType::NotNull { col }) => put(vec![("RDB$CONSTRAINT_NAME", s(&c.name)), ("RDB$TRIGGER_NAME", s(col))]),
                         ("RDB$REF_CONSTRAINTS", ConType::Foreign { ref_index, on_update, on_delete, .. }) => {
                             let rule = |r: &RefAction| {
@@ -415,7 +420,35 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 ]);
             }
             for r in cat.relations.values() {
+                if let Some(v) = r.view.as_ref().filter(|v| v.check) {
+                    for (k, ty) in [(0, 3), (1, 1)] {
+                        put(vec![
+                            ("RDB$TRIGGER_NAME", s(format!("CHECK_{}", v.trig + k))),
+                            ("RDB$RELATION_NAME", s(&r.name)),
+                            ("RDB$TRIGGER_SEQUENCE", n(0)),
+                            ("RDB$TRIGGER_TYPE", n(ty)),
+                            ("RDB$TRIGGER_INACTIVE", n(0)),
+                            ("RDB$SYSTEM_FLAG", n(5)),
+                            ("RDB$FLAGS", n(1)),
+                        ]);
+                    }
+                }
+            }
+            for r in cat.relations.values() {
                 for c in &r.constraints {
+                    if let ConType::Foreign { trig, table, on_update, on_delete, .. } = &c.kind {
+                        for (k, ty) in fk_triggers(on_update, on_delete).enumerate() {
+                            put(vec![
+                                ("RDB$TRIGGER_NAME", s(format!("CHECK_{}", trig + k as u32))),
+                                ("RDB$RELATION_NAME", s(table)),
+                                ("RDB$TRIGGER_SEQUENCE", n(0)),
+                                ("RDB$TRIGGER_TYPE", n(ty)),
+                                ("RDB$TRIGGER_INACTIVE", n(0)),
+                                ("RDB$SYSTEM_FLAG", n(4)),
+                                ("RDB$FLAGS", n(1)),
+                            ]);
+                        }
+                    }
                     if let ConType::Check { text, trig } = &c.kind {
                         for (k, ty) in [(1, 1), (2, 3)] {
                             put(vec![
@@ -846,4 +879,9 @@ fn view_sources(b: &crate::ast::Body, f: &mut dyn FnMut(&str, &str, bool)) {
         }
         Body::Paren(q) => view_sources(&q.body, f),
     }
+}
+
+/// Tipos dos gatilhos internos que aplicam as ações de uma chave estrangeira.
+fn fk_triggers<'a>(on_update: &'a RefAction, on_delete: &'a RefAction) -> impl Iterator<Item = i32> + 'a {
+    [(on_update, 4), (on_delete, 6)].into_iter().filter(|(a, _)| !matches!(a, RefAction::NoAction)).map(|(_, t)| t)
 }

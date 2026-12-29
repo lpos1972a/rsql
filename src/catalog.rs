@@ -46,7 +46,10 @@ pub enum RelKind {
 pub enum ConType {
     Primary { index: String },
     Unique { index: String },
-    Foreign { index: String, table: String, ref_index: String, on_update: RefAction, on_delete: RefAction },
+    Foreign {
+        #[serde(default)]
+        trig: u32,
+        index: String, table: String, ref_index: String, on_update: RefAction, on_delete: RefAction },
     Check {
         text: String,
         /// Número do primeiro dos dois gatilhos CHECK_n.

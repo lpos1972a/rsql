@@ -216,6 +216,7 @@ impl Expr {
                 return;
             }
             Expr::DomainCheck(a, _) => return a.slots(out),
+            Expr::Guard(v, _) => out.extend(v),
             _ => {}
         }
         let mut subs = vec![];

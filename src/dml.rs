@@ -744,8 +744,8 @@ impl Compiler<'_> {
         }
         let mut on = vec![];
         conjuncts(self.cond(&m.on)?, &mut on);
-        let mut source = BTreeSet::new();
-        src.slots(&mut source);
+        let mut dest = BTreeSet::new();
+        tj.slots(&mut dest);
         let has = |k: MergeKind| m.whens.iter().any(|w| w.kind == k);
         let join = if has(MergeKind::NotMatchedBySource) {
             Join::Full(Box::new(src), Box::new(tj), on)
@@ -779,12 +779,14 @@ impl Compiler<'_> {
         }
         let mut s = BTreeSet::new();
         plan.slots(&mut s);
+        // A otimização pode ter fundido tabelas derivadas: valem os registros que restaram.
+        let source: Vec<Slot> = s.difference(&dest).copied().collect();
         let alias = m.alias.as_deref().unwrap_or(&m.table);
         let mut extra = source_items;
         extra.iter_mut().for_each(|i| i.qualified = i.cols.is_empty());
         let (returning, out) = self.returning(&t, &m.table, alias, &m.returning, t.new, true, true, extra)?;
         Ok(Dml {
-            kind: Kind::Merge { plan: Arc::new(plan), slots: s.into_iter().collect(), source: source.into_iter().collect(), whens },
+            kind: Kind::Merge { plan: Arc::new(plan), slots: s.into_iter().collect(), source, whens },
             target: t,
             returning,
             cols: out,
@@ -907,7 +909,8 @@ impl Run<'_, '_> {
                     for (s, x) in slots.iter().zip(&r) {
                         f.slots[*s] = x.clone();
                     }
-                    let src = source.iter().any(|s| f.slots[*s].is_some());
+                    // Uma origem de linha fixa não ocupa nenhum registro.
+                    let src = source.is_empty() || source.iter().any(|s| f.slots[*s].is_some());
                     let old = self.old(f)?;
                     let kind = match (src, old.is_some()) {
                         (true, true) => MergeKind::Matched,

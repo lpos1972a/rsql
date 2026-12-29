@@ -111,7 +111,7 @@ impl Att {
         trig(true)?;
         x.run(d).map_err(|e| {
             // Dependências são conferidas à parte, sem citar o comando.
-            if e.first() == code_of("no_delete").unwrap_or(0) && e.is("dependency") {
+            if e.first() == code_of("no_delete").unwrap_or(0) && e.is("dependency") || e.is("cannot_make_not_null") {
                 return gds("no_meta_update").chain(&e);
             }
             let mut e = e;
@@ -174,7 +174,8 @@ impl D<'_> {
         let v: std::collections::BTreeSet<&String> = all.iter().map(|d| &d.0).collect();
         let Some(first) = all.first() else { return Ok(()) };
         if let Some(c) = col {
-            return Err(gds("dyn_dependency_exists").s(c).s(name).s(&first.0));
+            let kind = if self.cat().relations.get(&first.0).is_some_and(|r| r.view.is_some()) { "view " } else { "" };
+            return Err(gds("dyn_dependency_exists").s(c).s(name).s(format!("{kind}{}", first.0)));
         }
         let e = gds("no_delete");
         let e = match all.iter().find_map(|d| d.4.as_ref()) {
@@ -505,9 +506,8 @@ impl D<'_> {
         })
     }
     /// Nome automático ainda livre.
-    fn auto(&self, prefix: &str) -> Res<String> {
+    fn auto(&self, kind: &str, prefix: &str) -> Res<String> {
         self.alter(|c| {
-            let kind = if prefix.starts_with("RDB$") && prefix.len() > 4 { "INDEX" } else { prefix };
             loop {
                 let n = format!("{prefix}{}", c.count(kind));
                 let used = c.indexes.contains_key(&n) || c.generators.contains_key(&n) || c.relations.values().any(|r| r.constraints.iter().any(|k| k.name == n));
@@ -540,6 +540,21 @@ impl D<'_> {
             self.a.db.create_table(id);
             self.c.tx.effect(DdlEffect::CreatedTable(id));
         }
+        // Nomes automáticos seguem a ordem declarada, embora a criação siga a das dependências.
+        let mut cols = cols.to_vec();
+        let mut cons = cons.to_vec();
+        for c in &mut cols {
+            let nn = |k: &ConDef| matches!(k.kind, ConKind::NotNull);
+            if !c.constraints.iter().any(nn) && c.constraints.iter().any(|k| matches!(k.kind, ConKind::Primary(_))) {
+                c.constraints.insert(0, ConDef { auto: false, name: None, kind: ConKind::NotNull, index: None });
+            }
+            // NOT NULL recebe o nome antes das demais restrições da coluna.
+            c.constraints.sort_by_key(|k| !nn(k));
+        }
+        for c in cols.iter_mut().flat_map(|c| c.constraints.iter_mut()).chain(cons.iter_mut()).filter(|c| c.name.is_none()) {
+            c.name = Some(self.auto("INTEG_", "INTEG_")?);
+            c.auto = true;
+        }
         for c in cols.iter().filter(|c| c.computed.is_none()) {
             self.add_col(name, c, false)?;
         }
@@ -551,12 +566,7 @@ impl D<'_> {
             r.fields.sort_by_key(|f| cols.iter().position(|c| c.name == f.name));
             Ok(())
         })?;
-        let mut all: Vec<ConDef> = cols.iter().flat_map(|c| c.constraints.iter().cloned()).chain(cons.iter().cloned()).collect();
-        // Nomes automáticos seguem a ordem declarada, embora a criação siga a das dependências.
-        for c in all.iter_mut().filter(|c| c.name.is_none() && !matches!(c.kind, ConKind::NotNull)) {
-            c.name = Some(self.auto("INTEG_")?);
-            c.auto = true;
-        }
+        let all: Vec<ConDef> = cols.iter().flat_map(|c| c.constraints.iter().cloned()).chain(cons.iter().cloned()).collect();
         let rank = |k: &ConKind| match k {
             ConKind::Primary(_) | ConKind::Unique(_) => 0,
             ConKind::Foreign { .. } => 1,
@@ -606,7 +616,7 @@ impl D<'_> {
             if inc == 0 {
                 return Err(gds("dyn_cant_use_zero_inc_ident").s(&c.name).s(table));
             }
-            let g = self.auto("RDB$")?;
+            let g = self.auto("IDENTITY", "RDB$")?;
             self.new_gen(&g, start, inc, true)?;
             f.identity = Some(Identity { always, generator: g });
             f.not_null = true;
@@ -616,7 +626,7 @@ impl D<'_> {
             _ => None,
         });
         let nn = f.not_null && f.domain.as_ref().and_then(|d| cat.domains.get(d)).is_none_or(|d| !d.not_null);
-        let nn_name = if nn { Some(nn_name.map_or_else(|| self.auto("INTEG_"), Ok)?) } else { None };
+        let nn_name = if nn { Some(nn_name.map_or_else(|| self.auto("INTEG_", "INTEG_"), Ok)?) } else { None };
         let (id, computed, not_null) = (f.id, f.computed.is_some(), f.not_null);
         let name = c.name.clone();
         self.update_rel(table, |r| {
@@ -648,7 +658,7 @@ impl D<'_> {
         let rel = cat.relations.get(table).cloned().ok_or_else(|| gds("dyn_table_not_found").s(table))?;
         let name = match &c.name {
             Some(n) => n.clone(),
-            None => self.auto("INTEG_")?,
+            None => self.auto("INTEG_", "INTEG_")?,
         };
         if cat.relations.values().any(|r| r.constraints.iter().any(|k| k.name == name)) {
             return Err(dup("RDB$INDEX_12", "RDB$RELATION_CONSTRAINTS", &[("RDB$CONSTRAINT_NAME", &name)]));
@@ -663,7 +673,7 @@ impl D<'_> {
             }
             let (n, desc) = match &c.index {
                 Some((n, d)) => (n.clone(), *d),
-                None => (c.name.clone().filter(|_| !c.auto).map_or_else(|| self.auto(auto), Ok)?, false),
+                None => (c.name.clone().filter(|_| !c.auto).map_or_else(|| self.auto("INDEX", auto), Ok)?, false),
             };
             if self.cat().indexes.contains_key(&n) {
                 return Err(gds("dyn_dup_index").s(&n));
@@ -725,7 +735,9 @@ impl D<'_> {
                     mine.push(cols[j].clone());
                 }
                 let ix = index(&mine, false, "RDB$FOREIGN")?;
-                ConType::Foreign { index: ix, table: pt.clone(), ref_index: key.name.clone(), on_update: *on_update, on_delete: *on_delete }
+                let n = [on_update, on_delete].iter().filter(|a| !matches!(a, RefAction::NoAction)).count();
+                let trig = self.alter(|c| Ok((0..n).map(|_| c.count("CHECK_")).min().unwrap_or(0)))?;
+                ConType::Foreign { trig, index: ix, table: pt.clone(), ref_index: key.name.clone(), on_update: *on_update, on_delete: *on_delete }
             }
         };
         let k = Constraint { name, kind };
@@ -751,9 +763,7 @@ impl D<'_> {
                     if v.get(id).is_none_or(Value::is_null) { Err(gds("cannot_make_not_null").s(n).s(table)) } else { Ok(v) }
                 })?;
             }
-            let cn = self.auto("INTEG_")?;
             self.update_rel(table, |r| {
-                r.constraints.push(Constraint { name: cn, kind: ConType::NotNull { col: n.clone() } });
                 r.fields.iter_mut().filter(|f| f.name == *n).for_each(|f| f.not_null = true);
                 Ok(())
             })?;
@@ -1596,6 +1606,9 @@ fn can_convert(n: &str, from: &Desc, to: &Desc) -> Res<()> {
             _ => 38,
         } + d.scale as i32;
         if digits(to) < digits(from) {
+            if from.scale == 0 && to.scale == 0 {
+                return Err(gds("dyn_invalid_dtype_conversion").s(n).s(from.name()).s(to.name()));
+            }
             return Err(gds("dyn_precision_too_small").s(n).n(from.precision as i32));
         }
         if to.scale > from.scale {

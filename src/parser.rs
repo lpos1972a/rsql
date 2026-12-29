@@ -250,7 +250,7 @@ impl<'a> Parser<'a> {
                         let p = Box::new(self.additive()?);
                         let esc = if self.eat("ESCAPE") { Some(Box::new(self.additive()?)) } else { None };
                         Ex::Like(bl, p, esc)
-                    } else if self.eat("SIMILAR") {
+                    } else if self.is_at(1, "TO") && self.eat("SIMILAR") {
                         self.expect("TO")?;
                         let p = Box::new(self.additive()?);
                         let esc = if self.eat("ESCAPE") { Some(Box::new(self.additive()?)) } else { None };
@@ -576,7 +576,7 @@ impl<'a> Parser<'a> {
             "SUBSTRING" => {
                 let e = self.expr()?;
                 if self.eat("SIMILAR") {
-                    let p = self.additive()?;
+                    let p = self.expr()?;
                     self.expect("ESCAPE")?;
                     Self::call("SUBSTRING_SIMILAR", vec![e, p, self.expr()?])
                 } else {
