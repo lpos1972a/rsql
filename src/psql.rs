@@ -94,6 +94,7 @@ pub struct Unit {
     ops: Vec<Op>,
     pos: Vec<(u32, u32)>,
     line: u32,
+    col: u32,
     nvars: usize,
     pub nslots: usize,
     pub ins: Vec<Param>,
@@ -179,6 +180,7 @@ pub struct Spec<'x> {
     pub sig: Sig,
     pub body: &'x Block,
     pub line: u32,
+    pub col: u32,
     /// Tabela do gatilho e se é BEFORE.
     pub trigger: Option<(Arc<Relation>, bool)>,
     pub func: bool,
@@ -240,7 +242,7 @@ pub fn compile_unit(c: &mut Compiler, s: Spec) -> Res<Unit> {
         None => None,
     };
     Ok(Unit {
-        kind: s.kind, name: s.name.into(), ops, pos, line: s.line, nvars: vars.len(), nslots: c.nslots, ins: s.sig.ins, in_checks, outs, out_params: s.sig.outs, ret,
+        kind: s.kind, name: s.name.into(), ops, pos, line: s.line, col: s.col, nvars: vars.len(), nslots: c.nslots, ins: s.sig.ins, in_checks, outs, out_params: s.sig.outs, ret,
         handlers, ncursors, locals: units, suspends,
     })
 }
@@ -356,7 +358,7 @@ impl Gen<'_, '_> {
             let sig = self.c.locals[&r.name].1.clone();
             let Some(body) = &r.body else { continue };
             let n = std::mem::replace(&mut self.c.nslots, 0);
-            let u = compile_unit(self.c, Spec { kind: Some(if func { ObjKind::Function } else { ObjKind::Procedure }), name: &r.name, sig, body, line: 1, trigger: None, func });
+            let u = compile_unit(self.c, Spec { kind: Some(if func { ObjKind::Function } else { ObjKind::Procedure }), name: &r.name, sig, body, line: self.c.base.0, col: self.c.base.1, trigger: None, func });
             self.c.nslots = n;
             self.locals.insert(r.name.clone(), Arc::new(u?));
         }
@@ -660,9 +662,10 @@ impl Att {
             };
             let mut c = Compiler::new(self, cat.clone(), &t.text);
             c.grantee = Some((kind, name.into()));
+            c.base = (t.line, t.col.max(1));
             c.literal_cs = crate::charset::UTF8;
             let sig = Sig { ins: vec![], outs: vec![], ret: None };
-            return compile_unit(&mut c, Spec { kind: Some(kind), name, sig, body: &body, line: t.line, trigger: rel, func: false });
+            return compile_unit(&mut c, Spec { kind: Some(kind), name, sig, body: &body, line: t.line, col: t.col, trigger: rel, func: false });
         }
         let func = kind == ObjKind::Function;
         let r = if func { cat.functions.get(name) } else { cat.procedures.get(name) };
@@ -672,13 +675,14 @@ impl Att {
             return Err(gds(if func { "func_pack_not_implemented" } else { "proc_pack_not_implemented" }).s(&r.name).s(r.package.as_deref().unwrap_or("")));
         };
         let mut c = Compiler::new(self, cat.clone(), &r.text);
+        c.base = (r.line, r.col.max(1));
         c.grantee = Some(match &r.package {
             Some(p) => (ObjKind::Package, p.clone()),
             None => (kind, name.into()),
         });
         c.literal_cs = crate::charset::UTF8;
         let sig = Sig { ins: r.ins.clone(), outs: r.outs.clone(), ret: r.ret.clone() };
-        compile_unit(&mut c, Spec { kind: Some(kind), name: &r.name, sig, body, line: r.line, trigger: None, func })
+        compile_unit(&mut c, Spec { kind: Some(kind), name: &r.name, sig, body, line: r.line, col: r.col, trigger: None, func })
     }
 }
 
@@ -787,7 +791,12 @@ impl Run {
                         Some(_) => format!("At procedure '{}'", unit.name),
                         None => "At block".into(),
                     };
-                    let e = if l > 0 { e.gds("stack_trace").s(format!("{what} line: {}, col: {c}", l + unit.line - 1)) } else { e };
+                    let e = if l > 0 {
+                        let c = if l == 1 { c + unit.col.max(1) - 1 } else { c };
+                        e.trace(format!("{what} line: {}, col: {c}", l + unit.line - 1))
+                    } else {
+                        e
+                    };
                     self.catch(att, e)?;
                 }
             }

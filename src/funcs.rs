@@ -470,6 +470,22 @@ fn trim(c: &Cx, a: &[Value]) -> Res<Value> {
     out(c, r.to_string())
 }
 
+/// Sem charset definido, só as letras ASCII têm maiúsculas e minúsculas.
+fn case(c: &Cx, v: &Value, up: bool) -> String {
+    let s = txt(c, v);
+    match (c.args[0].cs <= 1, up) {
+        (true, true) => s.to_ascii_uppercase(),
+        (true, false) => s.to_ascii_lowercase(),
+        (_, true) => s.to_uppercase(),
+        _ => s.to_lowercase(),
+    }
+}
+/// DECFLOAT(34) se algum argumento pedir mais que 16 dígitos.
+fn dec_of(a: &[Desc]) -> Desc {
+    let wide = a.iter().any(|d| d.ty == Ty::Dec34 || d.ty == Ty::Int128);
+    Desc::new(if wide { Ty::Dec34 } else { Ty::Dec16 })
+}
+
 fn pad(c: &Cx, a: &[Value], left: bool) -> Res<Value> {
     let s = txt(c, &a[0]);
     let n = i(&a[1])?;
@@ -669,7 +685,7 @@ fn table() -> &'static [FuncDef] {
                 if n < 0 { return Err(sql_err("sysf_argmustbe_nonneg", "BIN_SHR")); }
                 Ok(int(i128_of(&a[0])? >> n.min(127)))
             }),
-            def!("NORMALIZE_DECFLOAT", 1, 1, Ty::Dec34, |a| Desc::new(if a[0].ty == Ty::Dec16 { Ty::Dec16 } else { Ty::Dec34 }), |_, a| Ok(Value::Dec(dec(&a[0])?.normalize()))),
+            def!("NORMALIZE_DECFLOAT", 1, 1, Ty::Dec34, |a| dec_of(&a[..1]), |_, a| Ok(Value::Dec(dec(&a[0])?.normalize()))),
             def!("COMPARE_DECFLOAT", 2, 2, Ty::Dec34, t_short, |_, a| {
                 let (x, y) = (dec(&a[0])?, dec(&a[1])?);
                 Ok(int(if x == Dec::NaN || y == Dec::NaN { 3 } else { match x.cmp(y) { std::cmp::Ordering::Equal => 0, std::cmp::Ordering::Less => 1, _ => 2 } }))
@@ -683,7 +699,7 @@ fn table() -> &'static [FuncDef] {
                     _ => match (x, y) { (Dec::Num(c, e), Dec::Num(_, f)) => (e - f).signum() * if c < 0 { -1 } else { 1 }, _ => 0 },
                 }))
             }),
-            def!("QUANTIZE", 2, 2, Ty::Dec34, |_| Desc::new(Ty::Dec34), |_, a| {
+            def!("QUANTIZE", 2, 2, Ty::Dec34, dec_of, |_, a| {
                 Ok(Value::Dec(match (dec(&a[0])?, dec(&a[1])?) {
                     (Dec::Num(c, e), Dec::Num(_, f)) if e >= f => {
                         let r = BigInt::from(c) * crate::decimal::pow10((e - f) as u32);
@@ -695,10 +711,10 @@ fn table() -> &'static [FuncDef] {
                 }))
             }),
             // ---- texto ----
-            def!("UPPER", 1, 1, V, t_case, |c, a| out(c, txt(c, &a[0]).to_uppercase())),
-            def!("LOWER", 1, 1, V, t_case, |c, a| out(c, txt(c, &a[0]).to_lowercase())),
+            def!("UPPER", 1, 1, V, t_case, |c, a| out(c, case(c, &a[0], true))),
+            def!("LOWER", 1, 1, V, t_case, |c, a| out(c, case(c, &a[0], false))),
             def!("CHAR_LENGTH", 1, 1, V, t_long, |c, a| Ok(int(match &a[0] { Value::Bytes(b) => b.len(), v => txt(c, v).chars().count() } as i64))),
-            def!("OCTET_LENGTH", 1, 1, V, t_long, |c, a| Ok(int(raw(c, 0, &a[0]).len() as i64))),
+            def!("OCTET_LENGTH", 1, 1, V, |a| if a[0].is_blob() { INT64 } else { LONG }, |c, a| Ok(int(raw(c, 0, &a[0]).len() as i64))),
             def!("BIT_LENGTH", 1, 1, V, t_long, |c, a| Ok(int(raw(c, 0, &a[0]).len() as i64 * 8))),
             def!("SUBSTRING", 2, 3, L, |a| {
                 let mut d = as_varying(&a[0]);
@@ -769,7 +785,12 @@ fn table() -> &'static [FuncDef] {
             def!("UNICODE_CHAR", 1, 1, L, |_| Desc::chars(1, charset::UTF8), |_, a| {
                 char::from_u32(i(&a[0])?.max(-1) as u32).map(|c| str_val(c.to_string())).ok_or_else(|| gds("arith_except").gds("transliteration_failed"))
             }),
-            def!("UNICODE_VAL", 1, 1, V, t_long, |c, a| Ok(int(txt(c, &a[0]).chars().next().map_or(0, |c| c as u32)))),
+            def!("UNICODE_VAL", 1, 1, V, t_long, |c, a| {
+                let s = txt(c, &a[0]);
+                // Em NONE os bytes são lidos como UTF-8, quando válidos.
+                let s = if c.args[0].cs <= 1 { String::from_utf8(raw(c, 0, &a[0])).unwrap_or(s) } else { s };
+                Ok(int(s.chars().next().map_or(0, |c| c as u32)))
+            }),
             def!("HASH", 1, 2, V, |a| if a.len() > 1 { LONG } else { INT64 }, |c, a| {
                 let b = raw(c, 0, &a[0]);
                 if a.len() < 2 { return Ok(int(pjw(&b))); }

@@ -671,7 +671,7 @@ impl Parser<'_> {
             self.expect("INDEX")?;
             index = Some((self.ident()?, desc));
         }
-        Ok(Some(ConDef { name, kind, index }))
+        Ok(Some(ConDef { auto: false, name, kind, index }))
     }
     fn identity_opts(&mut self) -> Res<(i64, i64)> {
         let (mut s, mut i) = (1, 1);
@@ -884,6 +884,7 @@ impl Parser<'_> {
             }
             let start = self.start();
             let mut d = self.routine(func, true)?;
+            d.start = start;
             d.text = self.src[start..self.prev_end()].to_string();
             d.body_pos = d.body_pos.saturating_sub(start);
             if !body && d.body.is_some() {

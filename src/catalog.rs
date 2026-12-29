@@ -47,7 +47,12 @@ pub enum ConType {
     Primary { index: String },
     Unique { index: String },
     Foreign { index: String, table: String, ref_index: String, on_update: RefAction, on_delete: RefAction },
-    Check { text: String },
+    Check {
+        text: String,
+        /// Número do primeiro dos dois gatilhos CHECK_n.
+        #[serde(default)]
+        trig: u32,
+    },
     NotNull { col: String },
 }
 
@@ -76,6 +81,8 @@ pub struct Relation {
 pub struct ViewDef {
     pub text: String,
     pub check: bool,
+    #[serde(default)]
+    pub trig: u32,
     pub cols: Vec<String>,
 }
 
@@ -168,6 +175,9 @@ pub struct Routine {
     pub body_pos: usize,
     /// Linha do início do texto no comando original.
     pub line: u32,
+    /// Coluna em que o texto começa no comando original.
+    #[serde(default)]
+    pub col: u32,
     pub ins: Vec<Param>,
     pub outs: Vec<Param>,
     pub ret: Option<Param>,
@@ -191,6 +201,9 @@ pub struct Trigger {
     pub pos: i32,
     pub text: String,
     pub line: u32,
+    /// Coluna em que o texto começa no comando original.
+    #[serde(default)]
+    pub col: u32,
     pub owner: String,
     pub definer: Option<bool>,
     #[serde(default)]
@@ -260,9 +273,17 @@ pub struct Catalog {
     pub collations: BTreeMap<String, Collation>,
     pub grants: Vec<Grant>,
     pub default_colls: BTreeMap<u8, String>,
+    /// Contadores dos nomes automáticos (INTEG_n, CHECK_n, RDB$PRIMARYn).
+    #[serde(default)]
+    pub counters: BTreeMap<String, u32>,
 }
 
 impl Catalog {
+    pub fn count(&mut self, what: &str) -> u32 {
+        let n = self.counters.entry(what.into()).or_default();
+        *n += 1;
+        *n
+    }
     pub fn new_id(&mut self) -> u32 {
         self.next_id = self.next_id.max(128) + 1;
         self.next_id

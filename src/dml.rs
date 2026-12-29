@@ -40,7 +40,7 @@ pub struct RelC {
     pub rel: Arc<Relation>,
     nslots: usize,
     defaults: HashMap<usize, Expr>,
-    checks: Vec<(String, Expr)>,
+    checks: Vec<(String, u32, Expr)>,
     domains: Vec<(String, Arc<DomainCheck>, usize)>,
     pub fks: Vec<Fk>,
     pub refs: Vec<RefBy>,
@@ -84,7 +84,7 @@ impl Att {
         let (mut checks, mut fks) = (vec![], vec![]);
         for k in &rel.constraints {
             match &k.kind {
-                ConType::Check { text } => checks.push((k.name.clone(), c.check_expr(text, vec![item.clone()])?)),
+                ConType::Check { text, trig } => checks.push((k.name.clone(), *trig, c.check_expr(text, vec![item.clone()])?)),
                 ConType::Foreign { index, table, ref_index, .. } => {
                     let (Some(p), Some(pi), Some(ix)) = (cat.relations.get(table), cat.indexes.get(ref_index), cat.indexes.get(index)) else { continue };
                     let cols = ix.cols.iter().filter_map(|c| rel.field(c).map(|f| f.id)).collect();
@@ -142,7 +142,7 @@ impl Att {
         rows.iter().try_for_each(|(_, row)| self.check_parents(c, &r, row, None))
     }
 
-    fn validate(&self, c: &Ctx, r: &RelC, row: &Row) -> Res<()> {
+    fn validate(&self, c: &Ctx, r: &RelC, row: &Row, update: bool) -> Res<()> {
         for f in r.rel.fields.iter().filter(|f| f.not_null && f.computed.is_none()) {
             if row.get(f.id).is_none_or(Value::is_null) {
                 return Err(gds("not_valid").s(format!("\"{}\".\"{}\"", r.rel.name, f.name)).s("*** null ***"));
@@ -156,9 +156,9 @@ impl Att {
             self.domain_ok(d, row.get(*id).unwrap_or(&Value::Null), &mut f, || format!("\"{}\".\"{n}\"", r.rel.name))?;
         }
         f.slots[0] = Some(Rec { row: row.clone(), rel: r.rel.id, recno: 0 });
-        for (n, e) in &r.checks {
+        for (n, trig, e) in &r.checks {
             if self.eval(e, &mut f)?.as_bool() == Some(false) {
-                return Err(gds("check_constraint").s(n).s(&r.rel.name));
+                return Err(gds("check_constraint").s(n).s(&r.rel.name).gds("stack_trace").s(format!("At trigger 'CHECK_{}'", trig + update as u32)));
             }
         }
         Ok(())
@@ -270,7 +270,7 @@ impl Att {
         self.fire(c, r, true, 'I', None, &mut new)?;
         let mut rec = new.take().unwrap_or_else(|| Rec::of(vec![]));
         if !r.rel.is_view() {
-            self.validate(c, r, &rec.row)?;
+            self.validate(c, r, &rec.row, false)?;
             let t = self.table(&r.rel, &c.tx)?;
             rec.recno = self.write(c, &t, || t.insert(&self.db, c.tx.id, rec.row.clone()))?.unwrap_or(0);
             c.tx.log(&t, rec.recno);
@@ -287,7 +287,7 @@ impl Att {
         self.fire(c, r, true, 'U', Some(old), &mut new)?;
         let rec = new.take().unwrap_or_else(|| old.clone());
         if !r.rel.is_view() {
-            self.validate(c, r, &rec.row)?;
+            self.validate(c, r, &rec.row, true)?;
             let t = self.table(&r.rel, &c.tx)?;
             if self.write(c, &t, || t.write(&self.db, c.snap(), old.recno, Some(rec.row.clone())))?.is_none() {
                 return Ok(None);
@@ -343,7 +343,7 @@ pub struct Target {
     /// Colunas da visão, para montar OLD quando há gatilhos.
     view: Option<Vec<Expr>>,
     /// Condições de WITH CHECK OPTION e a visão a que pertencem.
-    check: Vec<(Expr, String)>,
+    check: Vec<(Expr, String, u32)>,
     /// Posição de cada coluna visível, por nome.
     cols: Vec<(String, usize, Desc)>,
 }
@@ -449,15 +449,15 @@ impl Compiler<'_> {
         Ok((j, Target { rel: base, slot, new, view: None, check, cols }))
     }
     /// Condições de todas as visões com CHECK OPTION até a tabela de base.
-    fn view_checks(&self, rel: &Relation, _slot: Slot, j: &Join, out: &mut Vec<(Expr, String)>) -> Res<()> {
+    fn view_checks(&self, rel: &Relation, _slot: Slot, j: &Join, out: &mut Vec<(Expr, String, u32)>) -> Res<()> {
         if rel.view.as_ref().is_some_and(|v| v.check) {
-            fn go(j: &Join, n: &str, out: &mut Vec<(Expr, String)>) {
+            fn go(j: &Join, n: &str, t: u32, out: &mut Vec<(Expr, String, u32)>) {
                 if let Join::Inner(v, c) = j {
-                    out.extend(c.iter().map(|c| (c.clone(), n.to_string())));
-                    v.iter().for_each(|j| go(j, n, out));
+                    out.extend(c.iter().map(|c| (c.clone(), n.to_string(), t)));
+                    v.iter().for_each(|j| go(j, n, t, out));
                 }
             }
-            go(j, &rel.name, out);
+            go(j, &rel.name, rel.view.as_ref().map_or(0, |v| v.trig), out);
         }
         Ok(())
     }
@@ -579,7 +579,7 @@ impl Compiler<'_> {
         let identity = |id: usize| t.rel.fields.iter().find(|f| f.id == id).and_then(|f| f.identity.as_ref());
         let any_identity = t.rel.fields.iter().any(|f| f.identity.is_some());
         if i.overriding_system.is_some() && !any_identity {
-            return Err(dsql(-902).gds("overriding_without_identity").s(&t.rel.name));
+            return Err(gds("overriding_without_identity").s(&t.rel.name));
         }
         let (mut cols, mut src) = match &i.source {
             InsertSrc::Default => (vec![], Src::Values(vec![])),
@@ -601,7 +601,7 @@ impl Compiler<'_> {
         match i.overriding_system {
             Some(true) => {
                 if !cols.iter().any(|c| identity(*c).is_some_and(|x| x.always)) {
-                    return Err(dsql(-902).gds("overriding_system_invalid").s(&t.rel.name));
+                    return Err(gds("overriding_system_invalid").s(&t.rel.name));
                 }
             }
             Some(false) => {
@@ -619,7 +619,7 @@ impl Compiler<'_> {
                 for (k, c) in cols.iter().enumerate() {
                     let given = !matches!(&src, Src::Values(v) if v[k].is_none());
                     if given && identity(*c).is_some_and(|x| x.always) {
-                        return Err(dsql(-902).gds("overriding_missing").s(&t.rel.name));
+                        return Err(gds("overriding_missing").s(&t.rel.name));
                     }
                 }
             }
@@ -1045,9 +1045,9 @@ impl Run<'_, '_> {
             return Ok(());
         }
         let old = f.slots[t.slot].replace(rec.clone());
-        for (e, n) in &t.check {
+        for (e, n, trig) in &t.check {
             if self.att.eval(e, f)?.as_bool() == Some(false) {
-                return Err(gds("check_constraint").s("").s(n));
+                return Err(gds("check_constraint").s("").s(n).gds("stack_trace").s(format!("At trigger 'CHECK_{}'", trig + old.is_none() as u32)));
             }
         }
         f.slots[t.slot] = old;

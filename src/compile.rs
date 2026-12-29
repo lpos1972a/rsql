@@ -117,6 +117,8 @@ pub struct Compiler<'a> {
     /// Rotina em nome da qual os privilégios são verificados.
     pub grantee: Option<(ObjKind, String)>,
     pub literal_cs: u8,
+    /// Linha e coluna de `src` no comando original.
+    pub base: (u32, u32),
 }
 
 const fn d(ty: Ty) -> Desc {
@@ -262,7 +264,7 @@ impl<'a> Compiler<'a> {
     pub fn new(att: &'a Att, cat: Arc<Catalog>, src: &'a str) -> Self {
         Compiler {
             att, cat, src, nslots: 0, params: vec![], named: None, scopes: vec![], vars: vec![], locals: HashMap::new(),
-            ctes: vec![], cursors: HashMap::new(), check: true, grantee: None, literal_cs: att.cs.get(),
+            ctes: vec![], cursors: HashMap::new(), check: true, grantee: None, literal_cs: att.cs.get(), base: (1, 1),
         }
     }
     pub fn slot(&mut self) -> Slot {
@@ -274,6 +276,8 @@ impl<'a> Compiler<'a> {
         if let Ok(t) = crate::lexer::lex(self.src) {
             if let Some(t) = t.iter().find(|t| matches!(&t.tok, crate::lexer::Tok::Id(s, _) if s == name)) {
                 let (l, c) = crate::lexer::line_col(self.src, t.start);
+                let c = if l == 1 { c + self.base.1 as i32 - 1 } else { c };
+                let l = l + self.base.0 as i32 - 1;
                 return e.gds("dsql_line_col_error").n(l).n(c);
             }
         }
@@ -451,8 +455,8 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 if found.len() > 1 {
-                    let nm = |i: &ItemC| if i.rel.is_empty() || i.rel == i.alias { format!("table \"{}\"", i.alias) } else { format!("table \"{}\"", i.rel) };
-                    return Err(dsql(-204).gds("dsql_ambiguous_field_name").s(nm(found[0].0)).s(nm(found[1].0)).gds("random").s(name));
+                    let nm = |i: &ItemC| if i.rel.is_empty() || i.rel == i.alias { format!("table {} ", i.alias) } else { format!("table {} ", i.rel) };
+                    return Err(dsql(-204).gds("dsql_ambiguous_field_name").s(nm(found[0].0).trim_end()).s(nm(found[1].0)).gds("random").s(name));
                 }
                 hit = found.pop().map(|f| f.1);
                 if hit.is_none() && known && qual.is_some() {
@@ -981,7 +985,7 @@ impl<'a> Compiler<'a> {
         };
         let own = matches!(&self.grantee, Some((ObjKind::Package, p)) if r.package.as_ref() == Some(p));
         if r.private && !own {
-            return Err(gds("dsql_error").gds("sqlerr").n(-204).gds(if func { "private_function" } else { "private_procedure" }).s(&r.name).s(r.package.as_deref().unwrap_or("")));
+            return Err(gds(if func { "private_function" } else { "private_procedure" }).s(&r.name).s(r.package.as_deref().unwrap_or("")));
         }
         if self.check && !own {
             let (k, o) = match &r.package {
@@ -1000,7 +1004,7 @@ impl<'a> Compiler<'a> {
             return Err(if func {
                 gds("dsql_error").gds("fun_param_mismatch").s(n)
             } else {
-                gds("dsql_error").gds("sqlerr").n(-170).gds("prcmismat").s(n)
+                gds("dsql_error").gds("prcmismat").s(n)
             });
         }
         let mut v = vec![];
@@ -1061,6 +1065,16 @@ impl<'a> Compiler<'a> {
             }
         }
         let mut t = (f.ty)(&descs);
+        if matches!(f.name, "LPAD" | "RPAD") {
+            if let Ty::Varying(_) = t.ty {
+                let max = 32765 / charset::bpc(t.cs);
+                let n = match &v[1].0 {
+                    Expr::Const(x) => x.to_i64().unwrap_or(0).clamp(1, max as i64) as u32,
+                    _ => max,
+                };
+                t.ty = Ty::Varying(n);
+            }
+        }
         if f.name == "EXTRACT" {
             if let Expr::Const(Value::Str(p)) = &v[0].0 {
                 t = funcs::extract_desc(p);
@@ -1814,10 +1828,11 @@ impl<'a> Compiler<'a> {
             Ex::GenId(..) => "GEN_ID".into(),
             Ex::Agg(a) => a.name.clone(),
             Ex::Call(_, n, _) => match n.as_str() {
-                "IIF" | "NULLIF" | "DECODE" => "CASE".into(),
+                "IIF" | "NULLIF" => "CASE".into(),
                 "CURRENT_USER" | "USER" => "USER".into(),
                 "CURRENT_ROLE" => "ROLE".into(),
                 "SUBSTRING_SIMILAR" => "SUBSTRING".into(),
+                "CEILING" | "DECODE" => n.clone(),
                 n => funcs::canonical(n).to_string(),
             },
             Ex::Var(n) => n.clone(),
@@ -2231,10 +2246,9 @@ impl<'a> Compiler<'a> {
                 for k in 0..n {
                     let ds: Vec<Desc> = members.iter().map(|m| m.2[k].desc).collect();
                     let all: Vec<Desc> = std::iter::once(descs[k]).chain(ds).collect();
-                    // Expressões como n+1 alargam o tipo; textos mantêm o da âncora.
-                    if !descs[k].is_text() {
-                        descs[k] = unify(&all, "UNION")?.null_if(true);
-                    }
+                    // O tipo é o da âncora, desde que os membros caibam nele.
+                    unify(&all, "UNION")?;
+                    descs[k] = descs[k].null_if(true);
                 }
             }
         }
@@ -2361,7 +2375,7 @@ fn arith_type(op: BinOp, x: Typed, y: Typed) -> Res<Typed> {
         BinOp::Mul => (Op::Mul, "dsql_nostring_multip_dial3", "dsql_invalid_type_multip_dial3"),
         _ => (Op::Div, "dsql_nostring_div_dial3", "dsql_invalid_type_div_dial3"),
     };
-    let bad = |n: &str| Err(gds("expression_eval_err").gds(n));
+    let bad = |n: &str| Err(gds("dsql_error").gds("expression_eval_err").gds(n));
     if (a.is_text() || b.is_text()) && !a.is_dt() && !b.is_dt() {
         return bad(err_s);
     }

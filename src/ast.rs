@@ -222,6 +222,8 @@ pub struct TypeRef {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Src<T> {
     pub text: String,
+    /// Início do trecho no comando de origem.
+    pub start: usize,
     pub node: T,
 }
 
@@ -373,8 +375,9 @@ pub struct RoutineDef {
     /// Posição, no texto, do corpo que segue `AS`.
     pub body_pos: usize,
     pub external: bool,
-    /// Texto da rotina, quando dentro de um pacote.
+    /// Texto da rotina, quando dentro de um pacote, e seu início no texto do pacote.
     pub text: String,
+    pub start: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -496,6 +499,8 @@ pub enum ConKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConDef {
+    /// O nome foi gerado, não declarado.
+    pub auto: bool,
     pub name: Option<String>,
     pub kind: ConKind,
     /// `USING [ASC|DESC] INDEX nome`

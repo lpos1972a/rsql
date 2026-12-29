@@ -104,6 +104,18 @@ impl Error {
         self.0.args.push(Arg::Num(n));
         self
     }
+    /// Acrescenta uma linha à pilha de chamadas.
+    pub fn trace(mut self, s: String) -> Self {
+        let st = code_of("stack_trace").unwrap_or(0);
+        if let [.., Arg::Gds(c), Arg::Str(t)] = self.0.args.as_mut_slice() {
+            if *c == st {
+                t.push('\n');
+                t.push_str(&s);
+                return self;
+            }
+        }
+        self.gds("stack_trace").s(s)
+    }
     /// Anexa todos os itens de outro erro.
     pub fn chain(mut self, o: &Error) -> Self {
         self.0.args.extend(o.0.args.iter().cloned());

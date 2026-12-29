@@ -147,7 +147,7 @@ impl Acc {
                         if vx == 0.0 || vy == 0.0 {
                             return Ok(Value::Null);
                         }
-                        cxy / (vx * vy).sqrt()
+                        (cxy / n) / ((vx / n).sqrt() * (vy / n).sqrt())
                     }
                     "REGR_AVGX" => sx / n,
                     "REGR_AVGY" => sy / n,

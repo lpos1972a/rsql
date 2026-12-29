@@ -168,7 +168,7 @@ impl<'a> Parser<'a> {
     pub fn with_src<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<Src<T>> {
         let s = self.start();
         let node = f(self)?;
-        Ok(Src { text: self.src[s..self.prev_end().max(s)].to_string(), node })
+        Ok(Src { text: self.src[s..self.prev_end().max(s)].to_string(), start: s, node })
     }
     pub fn enter(&mut self) -> Res<()> {
         self.depth += 1;
@@ -576,7 +576,7 @@ impl<'a> Parser<'a> {
             "SUBSTRING" => {
                 let e = self.expr()?;
                 if self.eat("SIMILAR") {
-                    let p = self.expr()?;
+                    let p = self.additive()?;
                     self.expect("ESCAPE")?;
                     Self::call("SUBSTRING_SIMILAR", vec![e, p, self.expr()?])
                 } else {

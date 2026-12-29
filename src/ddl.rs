@@ -77,6 +77,7 @@ fn describe(d: &Ddl) -> (String, &'static str, String, &'static str) {
 }
 
 struct D<'a> {
+    sql: &'a str,
     a: &'a Att,
     c: &'a Ctx,
 }
@@ -87,7 +88,7 @@ impl Att {
             return Err(gds("read_only_trans"));
         }
         let (event, kind, name, failed) = describe(d);
-        let x = D { a: self, c };
+        let x = D { sql, a: self, c };
         let trig = |before: bool| -> Res<()> {
             if event.is_empty() || self.no_triggers.get() {
                 return Ok(());
@@ -109,6 +110,14 @@ impl Att {
         };
         trig(true)?;
         x.run(d).map_err(|e| {
+            // Dependências são conferidas à parte, sem citar o comando.
+            if e.first() == code_of("no_delete").unwrap_or(0) && e.is("dependency") {
+                return gds("no_meta_update").chain(&e);
+            }
+            let mut e = e;
+            if e.sqlcode() == -607 && e.0.args.first() == Some(&Arg::Gds(code_of("dsql_error").unwrap_or(0))) {
+                e.0.args.remove(0);
+            }
             let mut o = gds("no_meta_update").gds(failed);
             if !name.is_empty() {
                 o = o.s(&name);
@@ -129,8 +138,13 @@ impl D<'_> {
     fn cat(&self) -> Arc<Catalog> {
         self.a.catalog()
     }
+    /// Linha e coluna de um trecho no comando.
+    fn place(&self, at: usize) -> (u32, u32) {
+        let (l, c) = crate::lexer::line_col(self.sql, at.min(self.sql.len()));
+        (l as u32, c as u32)
+    }
     fn comp<'x>(&'x self, src: &'x str) -> Compiler<'x> {
-        let mut c = Compiler::new(self.a, self.cat(), src);
+        let mut c = Compiler::new(self.a, self.cat(), if src.is_empty() { self.sql } else { src });
         c.literal_cs = charset::UTF8;
         c
     }
@@ -153,16 +167,17 @@ impl D<'_> {
     }
     /// Falha se outro objeto depende de `name` (ou de uma coluna sua).
     fn no_deps(&self, name: &str, what: &str, col: Option<&str>, skip: &[&str]) -> Res<()> {
-        let v: std::collections::BTreeSet<String> = sys::dependencies(&self.cat())
+        let all: Vec<_> = sys::dependencies(&self.cat())
             .into_iter()
             .filter(|d| d.2 == name && d.0 != name && !skip.contains(&d.0.as_str()) && (col.is_none() || d.4.as_deref() == col))
-            .map(|d| d.0)
             .collect();
-        if v.is_empty() {
-            return Ok(());
+        let v: std::collections::BTreeSet<&String> = all.iter().map(|d| &d.0).collect();
+        let Some(first) = all.first() else { return Ok(()) };
+        if let Some(c) = col {
+            return Err(gds("dyn_dependency_exists").s(c).s(name).s(&first.0));
         }
         let e = gds("no_delete");
-        let e = match col {
+        let e = match all.iter().find_map(|d| d.4.as_ref()) {
             Some(c) => e.gds("field_name").s(format!("{name}.{c}")),
             None => e.gds(what).s(name),
         };
@@ -231,7 +246,7 @@ impl D<'_> {
             Ddl::CreateDomain { name, ty, default, check } => {
                 self.can_create(ObjKind::Domain, "DOMAIN")?;
                 if self.cat().domains.contains_key(name) {
-                    return Err(gds("no_dup").s("RDB$INDEX_2"));
+                    return Err(dup("RDB$INDEX_2", "RDB$FIELDS", &[("RDB$FIELD_NAME", name)]));
                 }
                 let mut c = self.comp("");
                 let (desc, _, not_null) = c.type_desc(ty)?;
@@ -306,7 +321,7 @@ impl D<'_> {
                 let cat = self.cat();
                 let old = cat.triggers.get(name).cloned();
                 match (mode, &old) {
-                    (Mode::Create, Some(_)) => return Err(gds("no_dup").s("RDB$INDEX_8")),
+                    (Mode::Create, Some(_)) => return Err(dup("RDB$INDEX_8", "RDB$TRIGGERS", &[("RDB$TRIGGER_NAME", name)])),
                     (Mode::Alter, None) => return Err(gds("dyn_trig_not_found").s(name)),
                     _ => {}
                 }
@@ -329,7 +344,8 @@ impl D<'_> {
                     active: active.or(old.as_ref().map(|o| o.active)).unwrap_or(true),
                     pos: pos.or(old.as_ref().map(|o| o.pos)).unwrap_or(0),
                     text: body.as_ref().map(|b| b.text.clone()).or(old.as_ref().map(|o| o.text.clone())).unwrap_or_default(),
-                    line: 1,
+                    line: body.as_ref().map_or(1, |b| self.place(b.start).0),
+                    col: body.as_ref().map_or(1, |b| self.place(b.start).1),
                     owner: a.user.clone(),
                     definer: definer.or(old.as_ref().and_then(|o| o.definer)),
                     comment: old.and_then(|o| o.comment.clone()),
@@ -390,7 +406,7 @@ impl D<'_> {
                 };
                 self.alter(|c| {
                     if c.collations.contains_key(name) {
-                        return Err(gds("no_dup").s("RDB$INDEX_20"));
+                        return Err(dup("RDB$INDEX_20", "RDB$COLLATIONS", &[("RDB$COLLATION_NAME", name)]));
                     }
                     let k = c.collations.values().map(|c| c.coll.id).max().unwrap_or(255).max(255) + 1;
                     let coll = charset::Coll { id: k, ci: *ci || base.ci, ai: *ai || base.ai, ling: base.ling };
@@ -491,8 +507,9 @@ impl D<'_> {
     /// Nome automático ainda livre.
     fn auto(&self, prefix: &str) -> Res<String> {
         self.alter(|c| {
+            let kind = if prefix.starts_with("RDB$") && prefix.len() > 4 { "INDEX" } else { prefix };
             loop {
-                let n = format!("{prefix}{}", c.new_id() - 128);
+                let n = format!("{prefix}{}", c.count(kind));
                 let used = c.indexes.contains_key(&n) || c.generators.contains_key(&n) || c.relations.values().any(|r| r.constraints.iter().any(|k| k.name == n));
                 if !used {
                     return Ok(n);
@@ -534,7 +551,12 @@ impl D<'_> {
             r.fields.sort_by_key(|f| cols.iter().position(|c| c.name == f.name));
             Ok(())
         })?;
-        let all: Vec<ConDef> = cols.iter().flat_map(|c| c.constraints.iter().cloned()).chain(cons.iter().cloned()).collect();
+        let mut all: Vec<ConDef> = cols.iter().flat_map(|c| c.constraints.iter().cloned()).chain(cons.iter().cloned()).collect();
+        // Nomes automáticos seguem a ordem declarada, embora a criação siga a das dependências.
+        for c in all.iter_mut().filter(|c| c.name.is_none() && !matches!(c.kind, ConKind::NotNull)) {
+            c.name = Some(self.auto("INTEG_")?);
+            c.auto = true;
+        }
         let rank = |k: &ConKind| match k {
             ConKind::Primary(_) | ConKind::Unique(_) => 0,
             ConKind::Foreign { .. } => 1,
@@ -552,7 +574,7 @@ impl D<'_> {
         let cat = self.cat();
         let rel = cat.relations.get(table).cloned().ok_or_else(|| gds("dyn_table_not_found").s(table))?;
         if rel.field(&c.name).is_some() {
-            return Err(gds("no_dup").s("RDB$INDEX_15"));
+            return Err(dup("RDB$INDEX_15", "RDB$RELATION_FIELDS", &[("RDB$FIELD_NAME", &c.name), ("RDB$RELATION_NAME", table)]));
         }
         let mut f = Field {
             name: c.name.clone(), id: rel.next_field, desc: Desc::new(Ty::Long), domain: None, not_null: false, default: None, computed: None, identity: None, retyped: false,
@@ -629,7 +651,7 @@ impl D<'_> {
             None => self.auto("INTEG_")?,
         };
         if cat.relations.values().any(|r| r.constraints.iter().any(|k| k.name == name)) {
-            return Err(gds("no_dup").s("RDB$INDEX_12"));
+            return Err(dup("RDB$INDEX_12", "RDB$RELATION_CONSTRAINTS", &[("RDB$CONSTRAINT_NAME", &name)]));
         }
         let col = |n: &String| rel.field(n).cloned().ok_or_else(|| gds("dyn_column_does_not_exist").s(n).s(table));
         let index = |cols: &[String], unique: bool, auto: &str| -> Res<String> {
@@ -641,7 +663,7 @@ impl D<'_> {
             }
             let (n, desc) = match &c.index {
                 Some((n, d)) => (n.clone(), *d),
-                None => (c.name.clone().map_or_else(|| self.auto(auto), Ok)?, false),
+                None => (c.name.clone().filter(|_| !c.auto).map_or_else(|| self.auto(auto), Ok)?, false),
             };
             if self.cat().indexes.contains_key(&n) {
                 return Err(gds("dyn_dup_index").s(&n));
@@ -655,7 +677,7 @@ impl D<'_> {
                 let mut comp = self.comp("");
                 let slot = comp.slot();
                 comp.isolated(&rel, slot, |c| c.cond(&s.node))?;
-                ConType::Check { text: s.text.clone() }
+                ConType::Check { text: s.text.clone(), trig: self.alter(|c| Ok((c.count("CHECK_"), c.count("CHECK_")).0))? }
             }
             ConKind::Primary(v) => {
                 if rel.primary().is_some() {
@@ -669,12 +691,12 @@ impl D<'_> {
             }
             ConKind::Unique(v) => ConType::Unique { index: index(v, true, "RDB$")? },
             ConKind::Foreign { cols, table: pt, refs, on_update, on_delete } => {
-                let p = self.cat().relations.get(pt).cloned().ok_or_else(|| gds("dyn_table_not_found").s(pt))?;
+                let p = self.cat().relations.get(pt).cloned().ok_or_else(|| dsql(-607).gds("dsql_command_err").gds("reftable_requires_pk"))?;
                 if (p.kind == RelKind::Table) != (rel.kind == RelKind::Table) {
                     return Err(gds("dyn_wrong_gtt_scope").s(table).s(pt));
                 }
                 self.a.check_access(&cat, None, 'R', ObjKind::Table, pt, &p.owner, None)?;
-                let nf = || gds("foreign_key_notfound");
+                let nf = || gds("random").s(format!("could not find UNIQUE or PRIMARY KEY constraint in table {pt} with specified columns"));
                 // Índice referenciado: a chave primária ou uma UNIQUE com as mesmas colunas.
                 let key = p.constraints.iter().find_map(|k| match &k.kind {
                     ConType::Primary { index } if refs.is_empty() => self.cat().indexes.get(index).cloned(),
@@ -685,7 +707,7 @@ impl D<'_> {
                 });
                 let key = match key {
                     Some(k) => k,
-                    None if refs.is_empty() => return Err(gds("reftable_requires_pk")),
+                    None if refs.is_empty() => return Err(dsql(-607).gds("dsql_command_err").gds("reftable_requires_pk")),
                     None => return Err(nf()),
                 };
                 if key.cols.len() != cols.len() {
@@ -742,11 +764,11 @@ impl D<'_> {
     fn drop_con(&self, table: &str, name: &str) -> Res<()> {
         let cat = self.cat();
         let rel = cat.relations.get(table).cloned().ok_or_else(|| gds("dyn_table_not_found").s(table))?;
-        let k = rel.constraints.iter().find(|k| k.name == name).cloned().ok_or_else(|| gds("ref_cnstrnt_notfound"))?;
+        let k = rel.constraints.iter().find(|k| k.name == name).cloned().ok_or_else(|| gds("random").s(format!("CONSTRAINT {name} does not exist.")))?;
         if let ConType::Primary { index } | ConType::Unique { index } = &k.kind {
             let used = cat.relations.values().any(|r| r.name != table && r.constraints.iter().any(|c| matches!(&c.kind, ConType::Foreign { ref_index, .. } if ref_index == index)));
             if used {
-                return Err(gds("primary_key_ref"));
+                return Err(gds("integ_fail").n(1).gds("primary_key_ref"));
             }
         }
         if let ConType::Primary { index } | ConType::Unique { index } | ConType::Foreign { index, .. } = &k.kind {
@@ -879,7 +901,7 @@ impl D<'_> {
                 if let Some(d) = deps.first() {
                     return Err(gds("dyn_dependency_exists").s(n).s(table).s(&d.0));
                 }
-                if rel.constraints.iter().any(|k| matches!(&k.kind, ConType::Check { text } if text.to_uppercase().contains(n))) {
+                if rel.constraints.iter().any(|k| matches!(&k.kind, ConType::Check { text, .. } if text.to_uppercase().contains(n))) {
                     return Err(gds("cnstrnt_fld_rename"));
                 }
                 self.alter(|c| {
@@ -1075,7 +1097,7 @@ impl D<'_> {
                 return Err(dsql(-607).gds("dsql_command_err").gds("specify_field_err"));
             }
             if fields.iter().any(|f| f.name == n) {
-                return Err(gds("no_dup").s("RDB$INDEX_15"));
+                return Err(dup("RDB$INDEX_15", "RDB$RELATION_FIELDS", &[("RDB$FIELD_NAME", &n), ("RDB$RELATION_NAME", name)]));
             }
             let base = self.cat().relations.get(&o.relation).and_then(|r| r.field(&o.name)).cloned();
             fields.push(Field {
@@ -1087,8 +1109,9 @@ impl D<'_> {
         self.alter(|c| {
             let old = old.filter(|_| mode != Mode::Recreate);
             let id = old.as_ref().map_or_else(|| c.new_id(), |o| o.id);
+            let trig = if check { (c.count("CHECK_"), c.count("CHECK_")).0 } else { 0 };
             let r = Relation {
-                id, name: name.into(), kind: RelKind::View, fields, next_field, constraints: vec![], view: Some(ViewDef { text: q.text.clone(), check, cols: names.to_vec() }),
+                id, name: name.into(), kind: RelKind::View, fields, next_field, constraints: vec![], view: Some(ViewDef { text: q.text.clone(), check, trig, cols: names.to_vec() }),
                 owner: old.as_ref().map_or(self.a.user.clone(), |o| o.owner.clone()), definer: None, comment: old.and_then(|o| o.comment.clone()),
             };
             c.relations.insert(name.into(), Arc::new(r));
@@ -1117,8 +1140,9 @@ impl D<'_> {
         let sig = psql::sig_of(&c, d)?;
         // body_pos é relativo ao comando inteiro; o texto guardado começa no nome.
         let body_pos = body_offset(&def.text);
+        let (line, col) = self.place(def.start);
         let r = Routine {
-            id: old.as_ref().map_or(0, |o| o.id), name: d.name.clone(), package: None, func, text: def.text.clone(), body_pos, line: 1, ins: sig.ins, outs: sig.outs, ret: sig.ret,
+            id: old.as_ref().map_or(0, |o| o.id), name: d.name.clone(), package: None, func, text: def.text.clone(), body_pos, line, col, ins: sig.ins, outs: sig.outs, ret: sig.ret,
             deterministic: d.deterministic, definer: d.definer, owner: old.as_ref().map_or(self.a.user.clone(), |o| o.owner.clone()), selectable: false, private: false,
             comment: old.and_then(|o| o.comment.clone()),
         };
@@ -1148,7 +1172,7 @@ impl D<'_> {
     fn package(&self, mode: Mode, name: &str, definer: Option<bool>, items: &[RoutineDef], src: &str) -> Res<()> {
         let old = self.cat().packages.get(name).cloned();
         match (mode, &old) {
-            (Mode::Create, Some(_)) => return Err(gds("no_dup").s("RDB$INDEX_47")),
+            (Mode::Create, Some(_)) => return Err(dup("RDB$INDEX_47", "RDB$PACKAGES", &[("RDB$PACKAGE_NAME", name)])),
             (Mode::Alter, None) => return Err(gds("dyn_package_not_found").s(name)),
             (_, Some(o)) => self.can_alter(&o.owner, ObjKind::Package)?,
             _ => self.can_create(ObjKind::Package, "PACKAGE")?,
@@ -1172,8 +1196,10 @@ impl D<'_> {
         Ok(())
     }
     fn item(&self, pkg: &str, d: &RoutineDef, sig: Sig, owner: &str, definer: Option<bool>, private: bool) -> Routine {
+        // Posição do item no comando que cria o pacote.
+        let (line, col) = self.sql.find(&d.text).map_or((1, 1), |p| self.place(p));
         Routine {
-            id: 0, name: d.name.clone(), package: Some(pkg.into()), func: d.ret.is_some(), text: d.text.clone(), body_pos: d.body_pos, line: 1, ins: sig.ins, outs: sig.outs,
+            id: 0, name: d.name.clone(), package: Some(pkg.into()), func: d.ret.is_some(), text: d.text.clone(), body_pos: d.body_pos, line, col, ins: sig.ins, outs: sig.outs,
             ret: sig.ret, deterministic: d.deterministic, definer, owner: owner.into(), selectable: false, private, comment: None,
         }
     }
@@ -1263,7 +1289,7 @@ impl D<'_> {
         skip.extend(own.iter().map(|s| s.as_str()));
         self.no_deps(n, if view { "view_name" } else { "table_name" }, None, &skip)?;
         if cat.referencing(n).iter().any(|(c, _)| c.name != n) {
-            return Err(gds("primary_key_ref"));
+            return Err(gds("integ_fail").n(1).gds("primary_key_ref"));
         }
         for f in &r.fields {
             if let Some(i) = &f.identity {
@@ -1321,7 +1347,7 @@ impl D<'_> {
                 })
             }
             ObjKind::Generator => {
-                let g = cat.generators.get(n).ok_or_else(|| gds("dyn_gen_not_found").s(n))?;
+                let g = cat.generators.get(n).ok_or_else(|| gds("gennotdef").s(n))?;
                 self.can_alter(&g.owner, k)?;
                 if g.system {
                     return Err(gds("dyn_cant_modify_sysobj").s("generator").s(n));
@@ -1344,7 +1370,7 @@ impl D<'_> {
                 let uses = |p: &Param| p.domain.as_deref() == Some(n);
                 for r in cat.relations.values() {
                     if let Some(f) = r.fields.iter().find(|f| f.domain.as_deref() == Some(n)) {
-                        return Err(gds("no_delete").gds("domain_name").s(n).gds("dyn_dependency_exists").s(&f.name).s(&r.name).s(n));
+                        return Err(gds("random").s(format!("Domain {n} is used in table {} (local name {}) and cannot be dropped", r.name, f.name)));
                     }
                 }
                 if cat.procedures.values().chain(cat.functions.values()).any(|r| r.ins.iter().chain(&r.outs).chain(&r.ret).any(uses)) {
@@ -1379,7 +1405,7 @@ impl D<'_> {
                     self.can_alter(&r.owner, ObjKind::Table)?;
                 }
                 if cat.constraint_of_index(n).is_some() {
-                    return Err(gds("integ_index_del"));
+                    return Err(gds("integ_fail").n(1).gds("integ_index_del"));
                 }
                 self.unbuild(&i)?;
                 self.alter(|c| {
@@ -1538,6 +1564,12 @@ impl D<'_> {
 fn same_grant(a: &Grant, b: &Grant) -> bool {
     let k = |k: ObjKind| if k == ObjKind::View { ObjKind::Table } else { k };
     a.grantee == b.grantee && a.grantee_kind == b.grantee_kind && a.privilege == b.privilege && a.object == b.object && k(a.kind) == k(b.kind) && (a.field == b.field || a.privilege == 'M')
+}
+
+/// Nome repetido em uma tabela de sistema.
+fn dup(index: &str, table: &str, key: &[(&str, &str)]) -> Error {
+    let k: Vec<String> = key.iter().map(|(c, v)| format!("\"{c}\" = '{v}'")).collect();
+    gds("unique_key_violation").s(index).s(table).gds("idx_key_value").s(format!("({})", k.join(", ")))
 }
 
 /// Posição do corpo, depois do `AS` do cabeçalho.

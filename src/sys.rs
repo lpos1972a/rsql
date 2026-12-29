@@ -369,9 +369,9 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                             ("RDB$INITIALLY_DEFERRED", s("NO")),
                             ("RDB$INDEX_NAME", os(&ix)),
                         ]),
-                        ("RDB$CHECK_CONSTRAINTS", ConType::Check { .. }) => {
-                            for k in 1..=2 {
-                                put(vec![("RDB$CONSTRAINT_NAME", s(&c.name)), ("RDB$TRIGGER_NAME", s(format!("CHECK_{}_{k}", c.name)))]);
+                        ("RDB$CHECK_CONSTRAINTS", ConType::Check { trig, .. }) => {
+                            for k in 0..2 {
+                                put(vec![("RDB$CONSTRAINT_NAME", s(&c.name)), ("RDB$TRIGGER_NAME", s(format!("CHECK_{}", trig + k)))]);
                             }
                         }
                         ("RDB$CHECK_CONSTRAINTS", ConType::NotNull { col }) => put(vec![("RDB$CONSTRAINT_NAME", s(&c.name)), ("RDB$TRIGGER_NAME", s(col))]),
@@ -416,10 +416,10 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
             }
             for r in cat.relations.values() {
                 for c in &r.constraints {
-                    if let ConType::Check { text } = &c.kind {
+                    if let ConType::Check { text, trig } = &c.kind {
                         for (k, ty) in [(1, 1), (2, 3)] {
                             put(vec![
-                                ("RDB$TRIGGER_NAME", s(format!("CHECK_{}_{k}", c.name))),
+                                ("RDB$TRIGGER_NAME", s(format!("CHECK_{}", trig + k - 1))),
                                 ("RDB$RELATION_NAME", s(&r.name)),
                                 ("RDB$TRIGGER_SEQUENCE", n(0)),
                                 ("RDB$TRIGGER_TYPE", n(ty)),

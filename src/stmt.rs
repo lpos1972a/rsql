@@ -114,15 +114,16 @@ impl Cursor {
         match &mut self.st {
             State::Select(c) => {
                 let What::Select(s) = &self.p.what else { return Ok(None) };
-                self.f.cache.retain(|_, _| true);
                 if !c.next(att, &mut self.f)? {
                     return Ok(None);
                 }
                 self.counts.sel += 1;
+                // O Firebird calcula a lista da última coluna para a primeira.
                 let mut v = Vec::with_capacity(s.outs.len());
-                for e in &s.outs {
+                for e in s.outs.iter().rev() {
                     v.push(att.eval(e, &mut self.f)?);
                 }
+                v.reverse();
                 Ok(Some(v))
             }
             State::Rows(v) => Ok(v.pop_front()),
@@ -199,7 +200,7 @@ impl Att {
                 cols = sig.outs.iter().map(|p| out_col(&p.name, &p.name, p.desc.null_if(true))).collect();
                 let body = d.body.as_ref().ok_or_else(|| dsql(-104).gds("command_end_err"))?;
                 let mut b = Compiler::new(self, cat.clone(), sql);
-                let u = psql::compile_unit(&mut b, Spec { kind: None, name: "", sig, body, line: 1, trigger: None, func: false })?;
+                let u = psql::compile_unit(&mut b, Spec { kind: None, name: "", sig, body, line: 1, col: 1, trigger: None, func: false })?;
                 (if cols.is_empty() { 8 } else { 1 }, What::Block(Arc::new(u), args))
             }
             s => {
@@ -254,6 +255,9 @@ impl Att {
         }
     }
     fn bind(&self, p: &Prepared, v: Vec<(Value, Desc)>) -> Res<Rc<[Value]>> {
+        if v.is_empty() && !p.params.is_empty() {
+            return Err(gds("dsql_error").gds("dsql_sqlda_err").gds("dsql_no_input_sqlda"));
+        }
         if v.len() != p.params.len() {
             return Err(dsql(-804).gds("dsql_wrong_param_num").n(p.params.len() as i32).n(v.len() as i32));
         }
