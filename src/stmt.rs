@@ -166,7 +166,7 @@ impl Att {
             Stmt::Query(q) => {
                 let s = c.query(&q)?;
                 cols = s.cols.clone();
-                (if q.for_update || q.lock { 12 } else { 1 }, What::Select(s))
+                (if q.for_update { 12 } else { 1 }, What::Select(s))
             }
             Stmt::Insert(_) | Stmt::Update(_) | Stmt::Delete(_) | Stmt::UpdateOrInsert(_) | Stmt::Merge(_) => {
                 let d = c.dml(&st)?;
@@ -590,6 +590,7 @@ pub fn ident_case(s: &str) -> String {
     let s = s.trim();
     match s.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
         Some(x) => x.replace("\"\"", "\""),
-        None => s.to_uppercase(),
+        // Aspas simples apenas delimitam; só as duplas preservam maiúsculas e minúsculas.
+        None => s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')).map_or(s.to_uppercase(), |x| x.replace("''", "'").to_uppercase()),
     }
 }

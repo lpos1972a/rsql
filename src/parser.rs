@@ -74,6 +74,9 @@ impl<'a> Parser<'a> {
         let t = &self.toks[self.pos.min(self.toks.len() - 1)];
         let (l, c) = line_col(self.src, t.start);
         if t.tok == Tok::Eof {
+            // O fim inesperado é atribuído ao último token lido.
+            let last = self.pos.min(self.toks.len() - 1).saturating_sub(1);
+            let (l, c) = line_col(self.src, self.toks[last].start);
             return dsql(-104).gds("command_end_err2").n(l).n(c);
         }
         dsql(-104).gds("dsql_token_unk_err").n(l).n(c).gds("random").s(&self.src[t.start..t.end])

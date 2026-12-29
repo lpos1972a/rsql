@@ -89,11 +89,13 @@ impl Att {
         }
         let (event, kind, name, failed) = describe(d);
         let x = D { sql, a: self, c };
+        // Um gatilho não dispara pelo comando que o cria.
+        let known = self.catalog();
         let trig = |before: bool| -> Res<()> {
             if event.is_empty() || self.no_triggers.get() {
                 return Ok(());
             }
-            let v = self.catalog().event_triggers(|e| matches!(e, TrigEvents::Ddl(b, ev) if *b == before && (ev.is_empty() || ev.contains(&event))));
+            let v = known.event_triggers(|e| matches!(e, TrigEvents::Ddl(b, ev) if *b == before && (ev.is_empty() || ev.contains(&event))));
             if v.is_empty() {
                 return Ok(());
             }
@@ -114,7 +116,15 @@ impl Att {
             if e.first() == code_of("no_delete").unwrap_or(0) && e.is("dependency") || e.is("cannot_make_not_null") {
                 return gds("no_meta_update").chain(&e);
             }
+            // Falhas do gerente de usuários chegam sem o cabeçalho de metadados.
+            if kind == "USER" {
+                return e;
+            }
             let mut e = e;
+            if e.is("dyn_no_priv") {
+                let verb = event.split(' ').next().filter(|v| *v == "DROP").unwrap_or("ALTER");
+                e = gds("no_priv").s(verb).s(kind).s(&name).gds("effective_user").s(&self.user);
+            }
             if e.sqlcode() == -607 && e.0.args.first() == Some(&Arg::Gds(code_of("dsql_error").unwrap_or(0))) {
                 e.0.args.remove(0);
             }
@@ -156,6 +166,9 @@ impl D<'_> {
         let roles = self.a.active_roles(&cat);
         let ok = cat.grants.iter().any(|g| g.object.is_empty() && matches!(g.privilege, 'C' | 'A') && g.kind == kind && (g.grantee == self.a.user || g.grantee == "PUBLIC" || roles.contains(&g.grantee)));
         if ok { Ok(()) } else { Err(gds("dyn_no_create_priv").s(name)) }
+    }
+    fn no_user_admin(&self, what: &str, priv_: &str) -> Error {
+        gds("random").s(format!("{what} record error")).gds("no_priv").s(priv_).s("TABLE").s("PLG$SRP_VIEW").gds("effective_user").s(&self.a.user)
     }
     fn can_alter(&self, owner: &str, kind: ObjKind) -> Res<()> {
         let cat = self.cat();
@@ -382,7 +395,10 @@ impl D<'_> {
             Ddl::User(mode, u) => {
                 let own = u.name == a.user && *mode == Mode::Alter && u.admin.is_none() && u.active.is_none();
                 if !a.is_admin() && !own {
-                    return Err(gds("adm_task_denied"));
+                    if *mode == Mode::Alter {
+                        return Err(gds("random").s(format!("record not found for user: {}", u.name)));
+                    }
+                    return Err(self.no_user_admin("add", "INSERT"));
                 }
                 a.sec.apply(*mode, u)
             }
@@ -1405,7 +1421,7 @@ impl D<'_> {
             }
             ObjKind::User => {
                 if !a.is_admin() {
-                    return Err(gds("adm_task_denied"));
+                    return Err(self.no_user_admin("delete", "DELETE"));
                 }
                 a.sec.remove(n)
             }
@@ -1487,7 +1503,8 @@ impl D<'_> {
                     let owner = self.owner_of(g.kind, &g.object)?;
                     let opt = cat.grants.iter().any(|x| x.privilege == *p && x.object == g.object && x.grantee == a.user && x.option);
                     if !a.is_admin() && owner != a.user && cat.owner != a.user && !opt {
-                        return Err(gds("dyn_no_grant_opt_priv").s(p.to_string()).s(&g.object));
+                        let (w, on) = (priv_name(*p), if matches!(g.kind, ObjKind::Table | ObjKind::View) { "table/view" } else { "object" });
+                        return Err(gds("random").s(format!("no {w} privilege with grant option on {on} {}", g.object)));
                     }
                 } else if !a.is_admin() && cat.owner != a.user {
                     return Err(gds("adm_task_denied"));
@@ -1511,7 +1528,10 @@ impl D<'_> {
         self.alter(|c| {
             for g in v {
                 match c.grants.iter_mut().find(|x| same_grant(x, &g)) {
-                    Some(x) => x.option |= g.option,
+                    Some(x) => {
+                        x.option |= g.option;
+                        x.field = g.field.or(x.field.take());
+                    }
                     None => c.grants.push(g),
                 }
             }
@@ -1526,6 +1546,9 @@ impl D<'_> {
             for x in v {
                 if g.option {
                     c.grants.iter_mut().filter(|y| same_grant(y, &x)).for_each(|y| y.option = false);
+                } else if x.privilege == 'M' && x.field.is_some() {
+                    // REVOKE DEFAULT só tira a condição de papel padrão.
+                    c.grants.iter_mut().filter(|y| same_grant(y, &x)).for_each(|y| y.field = None);
                 } else {
                     c.grants.retain(|y| !same_grant(y, &x));
                 }

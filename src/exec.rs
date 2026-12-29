@@ -194,23 +194,31 @@ impl Att {
     }
     /// Papéis em vigor: o corrente e os concedidos a ele.
     pub fn active_roles(&self, cat: &Catalog) -> Vec<String> {
-        let mut v = vec![];
-        let r = self.role.borrow().clone();
-        if r != "NONE" {
-            v.push(r);
-        }
-        // Papéis concedidos com DEFAULT valem sempre.
-        v.extend(cat.grants.iter().filter(|g| g.privilege == 'M' && g.grantee == self.user && g.grantee_kind == ObjKind::User && g.field.as_deref() == Some("D")).map(|g| g.object.clone()));
-        let mut i = 0;
-        while i < v.len() {
-            let r = v[i].clone();
-            for g in cat.grants.iter().filter(|g| g.privilege == 'M' && g.grantee == r && g.grantee_kind == ObjKind::Role) {
+        let memberships = |who: &str, k: ObjKind, default: bool, v: &mut Vec<String>| {
+            for g in cat.grants.iter().filter(|g| g.privilege == 'M' && g.grantee == who && g.grantee_kind == k && (!default || g.field.as_deref() == Some("D"))) {
                 if !v.contains(&g.object) {
                     v.push(g.object.clone());
                 }
             }
-            i += 1;
+        };
+        // O papel corrente traz tudo o que foi concedido a ele; os concedidos com DEFAULT
+        // valem sempre, mas só arrastam outros que também sejam DEFAULT.
+        let mut v = vec![];
+        let mut d = vec![];
+        let r = self.role.borrow().clone();
+        if r != "NONE" {
+            v.push(r);
         }
+        memberships(&self.user, ObjKind::User, true, &mut d);
+        for (list, default) in [(&mut v, false), (&mut d, true)] {
+            let mut i = 0;
+            while i < list.len() {
+                let r = list[i].clone();
+                memberships(&r, ObjKind::Role, default, list);
+                i += 1;
+            }
+        }
+        v.extend(d);
         v
     }
     pub fn role_in_use(&self, r: &str) -> bool {
@@ -248,15 +256,11 @@ impl Att {
         if ok {
             return Ok(());
         }
-        let what = match p {
-            'S' => "SELECT",
-            'I' => "INSERT",
-            'U' => "UPDATE",
-            'D' => "DELETE",
-            'R' => "REFERENCES",
-            'X' => "EXECUTE",
-            _ => "USAGE",
-        };
+        let what = priv_name(p);
+        // Quem só tem direito a algumas colunas é informado da coluna que falta.
+        if let Some(c) = col.filter(|_| cat.grants.iter().any(|g| g.object == obj && g.privilege == p && g.field.is_some() && (g.grantee == user || roles.contains(&g.grantee)))) {
+            return Err(gds("no_priv").s(what).s("COLUMN").s(format!("{obj}.{c}")).gds("effective_user").s(user));
+        }
         let k = match kind {
             ObjKind::Table | ObjKind::View => "TABLE",
             ObjKind::Procedure => "PROCEDURE",
@@ -301,15 +305,22 @@ impl Att {
         }
     }
     /// Repete uma escrita até que conflitos com transações ativas se resolvam.
-    pub fn write<T>(&self, c: &Ctx, t: &Table, mut op: impl FnMut() -> Result<T, Conflict>) -> Res<Option<T>> {
+    pub fn write<T>(&self, c: &Ctx, t: &Table, op: impl FnMut() -> Result<T, Conflict>) -> Res<Option<T>> {
+        self.write_else(c, t, op, |h| concurrent(h))
+    }
+    /// O mesmo, com o erro a dar quando a espera não é permitida ou se esgota.
+    pub fn write_else<T>(&self, c: &Ctx, t: &Table, mut op: impl FnMut() -> Result<T, Conflict>, busy: impl Fn(u64) -> Error) -> Res<Option<T>> {
+        let wait = |h: u64| self.db.wait_tx(c.tx.id, h, c.tx.mode.timeout, &self.cancel);
+        let blocked = |e: &Error| e.is("lock_conflict") || e.is("lock_timeout");
         loop {
             match op() {
                 Ok(v) => return Ok(Some(v)),
                 Err(Conflict::Gone) => return Ok(None),
                 Err(Conflict::Err(e)) => return Err(e),
-                Err(Conflict::Wait(h)) => self.db.wait_tx(c.tx.id, h, c.tx.mode.timeout, &self.cancel)?,
+                Err(Conflict::Wait(h)) => wait(h).map_err(|e| if blocked(&e) { busy(h) } else { e })?,
+                Err(Conflict::Busy(h, ix, k)) => wait(h).map_err(|e| if blocked(&e) { self.duplicate(t, ix, &k) } else { e })?,
                 Err(Conflict::Update(h)) => {
-                    let mut e = gds("deadlock").gds("update_conflict").gds("concurrent_transaction").n(h as i32);
+                    let mut e = concurrent(h);
                     e.0.wait_for = Some(h);
                     return Err(e);
                 }
@@ -1399,6 +1410,22 @@ impl Cur {
                 Ok(false)
             }
         }
+    }
+}
+
+fn concurrent(h: u64) -> Error {
+    gds("deadlock").gds("update_conflict").gds("concurrent_transaction").n(h as i32)
+}
+
+pub fn priv_name(p: char) -> &'static str {
+    match p {
+        'S' => "SELECT",
+        'I' => "INSERT",
+        'U' => "UPDATE",
+        'D' => "DELETE",
+        'R' => "REFERENCES",
+        'X' => "EXECUTE",
+        _ => "USAGE",
     }
 }
 

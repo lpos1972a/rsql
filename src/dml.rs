@@ -199,9 +199,12 @@ impl Att {
                 }
             }
             let t = self.table(&k.parent, &c.tx)?;
-            if self.write(c, &t, || t.key_exists(&self.db, c.tx.id, k.parent_index, &key))? != Some(true) {
+            let fail = |_| {
                 let v = self.key_text(&r.rel, &k.cols, row);
-                return Err(gds("foreign_key").s(&k.name).s(&r.rel.name).gds("foreign_key_target_doesnt_exist").gds("idx_key_value").s(v));
+                gds("foreign_key").s(&k.name).s(&r.rel.name).gds("foreign_key_target_doesnt_exist").gds("idx_key_value").s(v)
+            };
+            if self.write_else(c, &t, || t.key_exists(&self.db, c.tx.id, k.parent_index, &key), fail)? != Some(true) {
+                return Err(fail(0));
             }
         }
         Ok(())
@@ -256,9 +259,12 @@ impl Att {
                     self.update_row(&c, &child, &rec, v)?;
                 }
             }
-            if self.write(c, &t, || t.key_exists(&self.db, c.tx.id, k.index, &key))? == Some(true) {
+            let fail = |_| {
                 let v = self.key_text(&r.rel, &k.mine, old);
-                return Err(gds("foreign_key").s(&k.name).s(&k.child.name).gds("foreign_key_references_present").gds("idx_key_value").s(v));
+                gds("foreign_key").s(&k.name).s(&k.child.name).gds("foreign_key_references_present").gds("idx_key_value").s(v)
+            };
+            if self.write_else(c, &t, || t.key_exists(&self.db, c.tx.id, k.index, &key), fail)? == Some(true) {
+                return Err(fail(0));
             }
         }
         Ok(())

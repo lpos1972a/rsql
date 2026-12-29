@@ -58,6 +58,8 @@ pub struct Snap {
 pub enum Conflict {
     /// Outra transação ativa detém o registro.
     Wait(u64),
+    /// Chave única disputada com uma transação ativa: transação, índice e chave.
+    Busy(u64, u32, Vec<u8>),
     /// Versão confirmada mais nova que a visão.
     Update(u64),
     /// O registro já não existe.
@@ -399,7 +401,7 @@ impl Table {
                 let hit = same(&h.data);
                 if h.tx != tx && tip.state(h.tx) == ACTIVE {
                     if hit || h.prev.as_ref().is_some_and(|p| same(&p.data)) {
-                        return Err(Conflict::Wait(h.tx));
+                        return Err(Conflict::Busy(h.tx, ix.id, k.clone()));
                     }
                 } else if hit {
                     return Err(Conflict::Duplicate(ix.id, k.clone()));
