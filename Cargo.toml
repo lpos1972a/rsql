@@ -1,0 +1,37 @@
+[package]
+name = "rsql"
+version = "0.1.0"
+edition = "2021"
+description = "RSQL: servidor SQL em Rust compatível com o Firebird 5 (dialeto 3, PSQL e protocolo de rede)"
+
+[lib]
+name = "rsql"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rsqld"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+num-bigint = "0.4"
+num-traits = "0.2"
+sha1 = "0.10"
+sha2 = "0.10"
+sha3 = "0.10"
+md-5 = "0.10"
+crc32fast = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+encoding_rs = "0.8"
+unicode-normalization = "0.1"
+getrandom = "0.3"
+base64 = "0.22"
+
+[profile.release]
+debug = 1
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
