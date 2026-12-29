@@ -451,6 +451,31 @@ impl Parser<'_> {
         if self.eat("TABLE") {
             return self.create_table(mode, gtt);
         }
+        if mode == Mode::Create && (self.eat("DATABASE") || self.eat("SCHEMA")) {
+            // O cliente cria o arquivo e reenvia o comando para aplicar as opções restantes.
+            self.string()?;
+            let mut ops = vec![];
+            while !self.at_eof() && !self.is(";") {
+                if self.eat("PAGE_SIZE") || self.eat("PAGES") || self.eat("LENGTH") {
+                    self.eat("=");
+                    self.int()?;
+                    let _ = self.eat("PAGES") || self.eat("PAGE");
+                } else if self.eat("USER") || self.eat("PASSWORD") || self.eat("ROLE") || self.eat_all("SET NAMES") || self.eat_all("DIFFERENCE FILE") {
+                    if self.string().is_err() {
+                        self.ident()?;
+                    }
+                } else {
+                    self.expect("DEFAULT")?;
+                    self.expect("CHARACTER SET")?;
+                    let cs = self.ident()?;
+                    ops.push(DbOp::DefaultCharset(cs.clone()));
+                    if self.eat("COLLATION") {
+                        return Ok(Ddl::CharSetDefault(cs, self.ident()?));
+                    }
+                }
+            }
+            return Ok(Ddl::AlterDatabase(ops));
+        }
         if self.eat("VIEW") {
             return self.view(mode);
         }

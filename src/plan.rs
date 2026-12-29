@@ -496,4 +496,42 @@ impl Plan {
         }
         out
     }
+    /// Plano detalhado, um passo por linha.
+    pub fn explain(&self, depth: usize) -> String {
+        let line = match self {
+            Plan::Dual | Plan::Empty => return String::new(),
+            Plan::Scan { access, rel, alias, .. } => {
+                let n = if rel.name == *alias { format!("\"{alias}\"") } else { format!("\"{}\" as \"{alias}\"", rel.name) };
+                match access {
+                    Access::Full => format!("Table {n} Full Scan"),
+                    Access::DbKey(_) => format!("Table {n} Access By ID\n{}-> DBKEY", "    ".repeat(depth + 1)),
+                    Access::Index { name, order: Some(_), .. } => format!("Table {n} Access By ID\n{}-> Index \"{name}\" Range Scan", "    ".repeat(depth + 1)),
+                    Access::Index { name, .. } => {
+                        let p = "    ".repeat(depth + 1);
+                        format!("Table {n} Access By ID\n{p}-> Bitmap\n{p}    -> Index \"{name}\" Range Scan")
+                    }
+                }
+            }
+            Plan::Sys { alias, .. } => format!("Table \"{alias}\" Full Scan"),
+            Plan::Proc { alias, .. } => format!("Procedure \"{alias}\" Scan"),
+            Plan::Loop(..) => "Nested Loop Join (inner)".into(),
+            Plan::Left(..) => "Nested Loop Join (outer)".into(),
+            Plan::Full(..) => "Full Outer Join".into(),
+            Plan::Hash { .. } => "Hash Join (inner)".into(),
+            Plan::Sort { .. } => "Sort".into(),
+            Plan::Distinct { .. } => "Unique Sort".into(),
+            Plan::Agg { .. } => "Aggregate".into(),
+            Plan::Concat(..) => "Union".into(),
+            Plan::Limit { .. } => "First N Records".into(),
+            Plan::Recursive { .. } => "Recursion".into(),
+            Plan::RecRef { alias, .. } => format!("Recursive Reference \"{alias}\""),
+            Plan::Filter { .. } => "Filter".into(),
+            _ => return self.children().iter().map(|c| c.explain(depth)).collect(),
+        };
+        let mut o = format!("{}-> {line}\n", "    ".repeat(depth));
+        for c in self.children() {
+            o.push_str(&c.explain(depth + 1));
+        }
+        o
+    }
 }

@@ -49,6 +49,12 @@ impl Prepared {
             _ => String::new(),
         }
     }
+    pub fn explain(&self) -> String {
+        match &self.what {
+            What::Select(s) => format!("\nSelect Expression\n{}", s.plan.explain(1)).trim_end().to_string(),
+            _ => String::new(),
+        }
+    }
     pub fn target(&self) -> Option<&(Slot, Arc<Relation>)> {
         match &self.what {
             What::Select(s) => s.target.as_ref(),
