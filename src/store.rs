@@ -103,11 +103,38 @@ struct Wal {
 
 pub struct TxInfo {
     pub att: u64,
+    pub mode: TxMode,
     pub started: (i32, u32),
     pub cn: u64,
 }
 
+/// Instrução visível em MON$STATEMENTS.
+#[derive(Clone, Debug, Default)]
+pub struct MonStmt {
+    pub sql: Arc<str>,
+    pub tx: u64,
+    pub active: bool,
+    pub since: (i32, u32),
+}
+/// Conexão visível em MON$ATTACHMENTS.
+#[derive(Clone, Debug)]
+pub struct MonAtt {
+    pub user: String,
+    pub role: String,
+    pub client: crate::exec::Client,
+    pub cs: u8,
+    pub started: (i32, u32),
+    pub cancel: Arc<AtomicBool>,
+    pub stmts: BTreeMap<u64, MonStmt>,
+}
+impl MonAtt {
+    pub fn busy(&self) -> bool {
+        self.stmts.values().any(|s| s.active)
+    }
+}
+
 pub struct Db {
+    pub atts: Mutex<BTreeMap<u64, MonAtt>>,
     pub path: PathBuf,
     tip: RwLock<Tip>,
     tables: RwLock<HashMap<u32, Arc<Table>>>,
@@ -286,22 +313,16 @@ impl Table {
     /// Lê até `max` entradas de índice no intervalo, a partir de `after`.
     #[allow(clippy::too_many_arguments)]
     pub fn index_scan(
-        &self, db: &Db, s: Snap, index: u32, r: &Range, after: Option<&(Box<[u8]>, u64)>, max: usize,
+        &self, db: &Db, s: Snap, index: u32, r: &Range, after: Option<&(Box<[u8]>, u64)>, rev: bool, max: usize,
         out: &mut Vec<(u64, Row)>,
     ) -> Option<(Box<[u8]>, u64)> {
         use std::ops::Bound;
         let t = self.read();
         let tip = rd!(db.tip);
         let ix = t.indexes.iter().find(|i| i.id == index)?;
-        let lo = match after {
-            Some(a) => Bound::Excluded(a.clone()),
-            None => Bound::Included((r.lo.clone().into_boxed_slice(), 0)),
-        };
+        let first = || (r.lo.clone().into_boxed_slice(), 0);
         let mut n = 0;
-        for e in ix.map.range((lo, Bound::Unbounded)) {
-            if r.hi.as_ref().is_some_and(|h| *e.0 >= **h) {
-                return None;
-            }
+        let mut step = |e: &(Box<[u8]>, u64)| -> Option<(Box<[u8]>, u64)> {
             if let Some(d) = t.rows.get(&e.1).and_then(|v| TableData::visible(v, &tip, s)) {
                 // A entrada pode ser de outra versão do registro.
                 if matches!((ix.key)(d), Ok(Some(k)) if *k == *e.0) {
@@ -309,11 +330,36 @@ impl Table {
                 }
             }
             n += 1;
-            if n >= max {
-                return Some(e.clone());
+            (n >= max).then(|| e.clone())
+        };
+        if rev {
+            let hi = match (after, &r.hi) {
+                (Some(a), _) => Bound::Excluded(a.clone()),
+                (None, Some(h)) => Bound::Excluded((h.clone().into_boxed_slice(), 0)),
+                _ => Bound::Unbounded,
+            };
+            if matches!(&hi, Bound::Excluded(h) if *h <= first()) {
+                return None;
+            }
+            return ix.map.range((Bound::Included(first()), hi)).rev().find_map(&mut step);
+        }
+        let lo = match after {
+            Some(a) => Bound::Excluded(a.clone()),
+            None => Bound::Included(first()),
+        };
+        for e in ix.map.range((lo, Bound::Unbounded)) {
+            if r.hi.as_ref().is_some_and(|h| *e.0 >= **h) {
+                return None;
+            }
+            if let Some(x) = step(e) {
+                return Some(x);
             }
         }
         None
+    }
+    /// Transação que gravou a versão mais recente do registro.
+    pub fn version(&self, recno: u64) -> Option<u64> {
+        self.read().rows.get(&recno).map(|v| v.tx)
     }
     pub fn has_index(&self, index: u32) -> bool {
         self.read().indexes.iter().any(|i| i.id == index)
@@ -656,8 +702,13 @@ impl Drop for Tx {
 }
 
 impl Db {
+    /// Banco vazio em memória, para avaliar expressões de metadados sem conexão.
+    pub fn detached() -> Arc<Db> {
+        Arc::new(Db::blank(Path::new(""), false))
+    }
     fn blank(path: &Path, sync: bool) -> Db {
         Db {
+            atts: Mutex::default(),
             path: path.to_path_buf(),
             tip: RwLock::new(Tip { base: 1, states: VecDeque::new(), last_cn: 1 }),
             tables: RwLock::default(),
@@ -679,6 +730,14 @@ impl Db {
         }
     }
 
+    pub fn attachments(&self) -> Vec<(u64, MonAtt)> {
+        lock(&self.atts).iter().map(|(k, v)| (*k, v.clone())).collect()
+    }
+    pub fn with_att(&self, id: u64, f: impl FnOnce(&mut MonAtt)) {
+        if let Some(a) = lock(&self.atts).get_mut(&id) {
+            f(a);
+        }
+    }
     pub fn catalog(&self) -> Arc<Catalog> {
         rd!(self.catalog).clone()
     }
@@ -735,7 +794,7 @@ impl Db {
             t.base + t.states.len() as u64 - 1
         };
         let snap = self.take_snap();
-        lock(&self.active).insert(id, TxInfo { att, started: crate::datetime::now_utc(), cn: snap.cn });
+        lock(&self.active).insert(id, TxInfo { att, mode, started: crate::datetime::now_utc(), cn: snap.cn });
         Tx {
             db: self.clone(),
             id,

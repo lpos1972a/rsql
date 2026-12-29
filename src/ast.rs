@@ -373,6 +373,8 @@ pub struct RoutineDef {
     /// Posição, no texto, do corpo que segue `AS`.
     pub body_pos: usize,
     pub external: bool,
+    /// Texto da rotina, quando dentro de um pacote.
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -553,7 +555,7 @@ pub struct UserDef {
     pub tags: Vec<(String, Option<String>)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, PartialOrd, Ord, Hash)]
 pub enum ObjKind {
     Table,
     View,

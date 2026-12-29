@@ -112,6 +112,10 @@ impl Desc {
         self.nullable = n;
         self
     }
+    pub fn with_cs(mut self, cs: u8) -> Desc {
+        self.cs = cs;
+        self
+    }
     pub fn is_text(&self) -> bool {
         matches!(self.ty, Ty::Text(_) | Ty::Varying(_))
     }

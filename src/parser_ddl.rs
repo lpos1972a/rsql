@@ -857,7 +857,10 @@ impl Parser<'_> {
             if !func {
                 self.expect("PROCEDURE")?;
             }
-            let d = self.routine(func, true)?;
+            let start = self.start();
+            let mut d = self.routine(func, true)?;
+            d.text = self.src[start..self.prev_end()].to_string();
+            d.body_pos = d.body_pos.saturating_sub(start);
             if !body && d.body.is_some() {
                 return Err(self.unexpected());
             }
@@ -1262,9 +1265,12 @@ impl Parser<'_> {
                 // Concessão de papéis.
                 self.pos = save;
                 loop {
-                    self.eat("DEFAULT");
-                    let r = self.ident()?;
-                    g.privs.push(('M', vec![r]));
+                    let dflt = self.eat("DEFAULT");
+                    let mut v = vec![self.ident()?];
+                    if dflt {
+                        v.push("D".into());
+                    }
+                    g.privs.push(('M', v));
                     if !self.eat(",") {
                         break;
                     }

@@ -173,7 +173,7 @@ impl<'a> Parser<'a> {
     pub fn enter(&mut self) -> Res<()> {
         self.depth += 1;
         if self.depth > 400 {
-            return Err(dsql(-104).gds("dsql_too_deep"));
+            return Err(dsql(-104).gds("dsql_max_nesting").n(512));
         }
         Ok(())
     }
