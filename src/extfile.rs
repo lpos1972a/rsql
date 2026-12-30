@@ -88,7 +88,7 @@ impl Layout {
 }
 
 /// Grava um valor. Um nulo vira espaços nos textos fixos e zeros no resto.
-fn put(o: &mut [u8], d: &Desc, v: &Value) -> Res<()> {
+pub(crate) fn put(o: &mut [u8], d: &Desc, v: &Value) -> Res<()> {
     let text = |v: &Value, max: usize| -> Res<Vec<u8>> {
         let mut b = match v {
             Value::Bytes(b) => b.to_vec(),

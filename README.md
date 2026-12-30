@@ -54,6 +54,26 @@ termina sem erro. O que o RSQL não tem (UDR, UDF, filtros de blob) ou que veio 
 `gbak: WARNING` para cada caso. Confira os avisos antes de usar o banco. Os testes usaram backups do Firebird 5.0.4;
 os de versões anteriores não foram testados.
 
+## Levar um banco ao Firebird
+
+```sh
+gbak -b -t -user sysdba -password senha -se 127.0.0.1/3050:service_mgr loja.fdb /dados/loja.fbk
+rsqld --data DIR --backup loja.fdb /dados/loja.fbk         # com o servidor parado
+```
+
+É o `-t`, escrito por extenso, que pede uma cópia para o Firebird. Sem ele, a cópia é a do próprio RSQL, que é completa e só
+o RSQL restaura. Junto do `.fbk` sai um `.fbk.sql`, porque o Firebird guarda procedures, funções, gatilhos, visões, `CHECK`s,
+valores padrão, colunas calculadas e índices por expressão já compilados, num código que o RSQL não gera. As chaves
+estrangeiras com `CASCADE`, `SET NULL` ou `SET DEFAULT` também vão no script. No Firebird, use os dois, nesta ordem:
+
+```sh
+gbak -c -user sysdba -password senha /dados/loja.fbk servidor:/dados/loja.fdb
+isql -ch utf8 -user sysdba -password senha -i /dados/loja.fbk.sql servidor:/dados/loja.fdb
+```
+
+Até o script rodar, o banco tem os dados, mas não essas regras; não o use antes disso. As visões e rotinas passam a pertencer
+a quem roda o script.
+
 ## O que funciona
 
 | Área | Recursos |
@@ -71,8 +91,8 @@ os de versões anteriores não foram testados.
 
 ## O que ainda falta
 
-- **Arquivos do Firebird.** O RSQL restaura `.fbk`, mas não abre `.fdb` do Firebird nem grava `.fbk`; tem formato próprio.
-  Os backups feitos no RSQL só servem para o RSQL.
+- **Arquivos do Firebird.** O RSQL restaura e grava `.fbk`, mas não abre `.fdb` do Firebird; tem formato próprio.
+  O `.fbk` que ele grava precisa de um script SQL para ficar completo (veja acima).
 - **Transações maiores que a memória.** O banco pode ser maior que a memória, mas o que uma transação alterou fica em RAM
   até o commit. Passado o limite de `--tx-memory`, a instrução falha com erro. Também ficam em RAM os grupos de `GROUP BY`,
   as funções de janela, o índice das junções por hash e as tabelas temporárias.
@@ -127,6 +147,7 @@ Medição com 10 milhões de linhas (arquivo de 5 GB), servidor limitado a 1 GB 
 cargo test                                            # motor, sem rede
 ISC_PASSWORD=senha tests/golden.sh 127.0.0.1/3050     # compara com saídas de um Firebird real (requer isql)
 ISC_PASSWORD=senha tests/fbk.sh 127.0.0.1/3050 /tmp   # restaura backups do Firebird e compara (requer gbak e isql)
+ISC_PASSWORD=senha tests/fbkout.sh 127.0.0.1/3050 127.0.0.1/3051 /tmp  # leva os mesmos bancos a um Firebird e compara
 python3 tests/crash.py target/release/rsqld           # mata o servidor gravando e confere os dados (requer firebirdsql)
 python3 tests/sessions.py 3050 /tmp/s.fdb             # cenários com várias conexões
 python3 tests/arrays.py 3050 /tmp/a.fdb               # colunas ARRAY e fatias pelo protocolo
@@ -142,6 +163,7 @@ Resultados desta versão:
 |---|---|
 | Saída do isql contra o Firebird 5.0.4 (6.050 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
 | Conteúdo e comportamento de 6 backups do Firebird 5.0.4 restaurados (1.986 linhas) | nenhuma diferença |
+| Dois bancos gravados pelo RSQL e restaurados pelo Firebird 5.0.4 (662 linhas) | nenhuma diferença, fora a numeração dos gatilhos `CHECK_n` |
 | Chaves, dados cifrados e assinaturas trocados com o Firebird 5.0.4 | 2.010 comparações, nenhuma diferença |
 | Testes do driver Python `firebirdsql` 1.5.2 | todos passam (2 são pulados pelo próprio driver) |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |
@@ -162,7 +184,7 @@ Resultados desta versão:
 | `mapping` | mapeamento de usuários e papéis |
 | `external` | cliente de rede e conexões de `EXECUTE STATEMENT ... ON EXTERNAL` |
 | `extfile` | tabelas externas: formato do registro e acesso aos arquivos |
-| `fbk` | leitura dos backups `.fbk` do Firebird |
+| `fbk`, `fbkout` | leitura e gravação dos backups `.fbk` do Firebird |
 | `server`, `wire`, `srp`, `blr`, `events`, `sec` | rede, autenticação, eventos e usuários |
 
 Os dados derivados do Firebird e suas licenças estão descritos em [NOTICE.md](NOTICE.md).

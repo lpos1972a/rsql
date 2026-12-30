@@ -1437,7 +1437,11 @@ impl Parser<'_> {
                 self.pos += 2;
                 name = self.ident()?;
                 self.expect(".")?;
-                sub = Some(self.ident()?);
+                let mut last = self.ident()?;
+                if self.eat(".") {
+                    name = format!("{name}.{}", std::mem::replace(&mut last, self.ident()?));
+                }
+                sub = Some(last);
             } else {
                 self.eat("EXTERNAL");
                 kind = self.obj_kind().ok_or_else(|| self.unexpected())?;

@@ -109,6 +109,27 @@ fn decode(b: &Blob) -> Res<(Dims, Arc<[Value]>)> {
     };
     get().ok_or_else(|| gds("bad_segstr_id"))
 }
+/// Os elementos nas posições de `dims`, e se o array tinha mesmo esses limites. Um valor copiado de
+/// outra coluna pode ter outros: o que falta fica zerado, e o que sobra sai.
+pub(crate) fn fitted(b: &Blob, dims: &[(i32, i32)], elem: &Desc) -> Res<(Vec<Value>, bool)> {
+    let (own, v) = decode(b)?;
+    if own == dims {
+        return Ok((v.to_vec(), true));
+    }
+    let mut out = Vec::with_capacity(count(dims) as usize);
+    let mut at: Vec<i64> = dims.iter().map(|d| d.0 as i64).collect();
+    for _ in 0..count(dims) {
+        out.push(offset(&own, &at).ok().and_then(|i| v.get(i).cloned()).unwrap_or_else(|| zero(elem)));
+        for (i, (l, u)) in at.iter_mut().zip(dims).rev() {
+            if *i < *u as i64 {
+                *i += 1;
+                break;
+            }
+            *i = *l as i64;
+        }
+    }
+    Ok((out, false))
+}
 /// Um elemento; NULL no array ou em algum índice dá NULL.
 pub fn element(v: &Value, at: &[Value]) -> Res<Value> {
     let Value::Blob(b) = v else { return Ok(Value::Null) };

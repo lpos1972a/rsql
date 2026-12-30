@@ -171,7 +171,7 @@ fn mapping_row(local: bool, (name, m): (&String, &crate::mapping::Mapping)) -> C
     v
 }
 
-fn kind_id(k: ObjKind) -> i32 {
+pub(crate) fn kind_id(k: ObjKind) -> i32 {
     match k {
         ObjKind::Table => 0,
         ObjKind::View => 1,
@@ -1055,7 +1055,7 @@ fn param_col(p: &Param) -> Option<(&str, &str)> {
     if let Like::Column(t, c) = &p.like { Some((t, c)) } else { None }
 }
 /// Privilégios de DDL valem para um tipo de objeto, com número e nome próprios.
-fn ddl_class(k: ObjKind) -> (i32, &'static str) {
+pub(crate) fn ddl_class(k: ObjKind) -> (i32, &'static str) {
     match k {
         ObjKind::Database => (21, "DATABASE"),
         ObjKind::View => (23, "VIEWS"),

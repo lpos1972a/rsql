@@ -238,6 +238,29 @@ impl Server {
         clean();
         Ok((self.open(to)?, log))
     }
+    /// Grava uma cópia `.fbk` para o Firebird, com o script que a completa ao lado.
+    pub fn export(&self, from: &str, to: &str, meta_only: bool, user: &str) -> Res<String> {
+        let p = self.path(to)?;
+        let s = crate::fbkout::script_path(&p);
+        if p.exists() && !is_ours(&p) && !crate::fbk::is_backup(&p) {
+            return Err(gds("random").s(format!("{to} exists and is not an RSQL or Firebird backup")));
+        }
+        // Só se sobrescreve o script se a cópia ao lado também é uma, isto é, se veio daqui.
+        if s.exists() && !p.exists() {
+            return Err(gds("random").s(format!("{} already exists", s.display())));
+        }
+        let db = self.open(from)?;
+        let r = if db.path == p {
+            Err(gds("random").s("cannot back up a database onto itself"))
+        } else if lock(&self.dbs).contains_key(&p) {
+            Err(gds("obj_in_use").s(to))
+        } else {
+            let a = Att::new(db.clone(), user, "", charset::UTF8, Client::default(), self.sec.clone());
+            crate::fbkout::backup(&a, &p, meta_only)
+        };
+        self.release(&db);
+        r
+    }
     fn convert(&self, src: &Path, tmp: &Path, o: &RestoreOpts, owner: &str) -> Res<String> {
         // Se cair no meio, o arquivo incompleto é descartado; não é preciso esperar o disco a cada commit.
         let db = Db::create(tmp, charset::NONE, owner, false)?;
@@ -346,6 +369,8 @@ fn clumps(b: &[u8], wide: bool) -> Vec<(u8, Vec<u8>)> {
     }
     v
 }
+/// Opção de backup interna: grava no formato do Firebird.
+const TO_FIREBIRD: u32 = 1 << 31;
 /// Traduz a linha de comando do gbak para os itens do serviço: arquivo 5, banco 106, opções 108.
 fn gbak_line(b: &[u8]) -> Res<Vec<(u8, Vec<u8>)>> {
     // Argumentos entre bytes 0xFF, separados por espaços.
@@ -368,6 +393,8 @@ fn gbak_line(b: &[u8]) -> Res<Vec<(u8, Vec<u8>)>> {
             }
             s if is(s, "create_database", 1) => restore = true,
             s if is(s, "metadata", 1) => flags |= 4,
+            // É o padrão do gbak; pedido por escrito, quer dizer uma cópia para o Firebird.
+            s if is(s, "transportable", 1) => flags |= TO_FIREBIRD,
             s if is(s, "inactive", 1) => flags |= 0x100,
             s if is(s, "skip_data", 2) || is(s, "include_data", 3) => return Err(gds("wish_list").gds("random").s(format!("gbak {a}"))),
             // As demais opções com valor não mudam nada aqui.
@@ -2376,6 +2403,16 @@ impl Conn {
                     return unsupported("incremental nbackup levels");
                 }
                 let (from, to) = (text(106).unwrap_or_default(), text(if action == 1 { 5 } else { 6 }).unwrap_or_default());
+                if action == 1 && num(108) & TO_FIREBIRD != 0 {
+                    let owner = self.srv.sec.server_user(&self.login.method, &self.login.user)?;
+                    let log = self.srv.export(&from, &to, num(108) & 4 != 0, &owner)?;
+                    if m.contains_key(&107) {
+                        self.svc.extend(format!("gbak:readied database {from} for backup\ngbak:creating file {to}\n{log}gbak:closing file, committing, and finishing\n").into_bytes());
+                    } else {
+                        log.lines().filter(|l| l.contains(" WARNING:")).for_each(|l| self.svc.extend(format!("{l}\n").into_bytes()));
+                    }
+                    return Ok(());
+                }
                 let p = self.srv.path(&to)?;
                 if p.exists() && !is_ours(&p) {
                     return Err(gds("random").s(format!("{to} exists and is not an RSQL backup")));

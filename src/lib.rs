@@ -19,6 +19,7 @@ pub mod exec;
 pub mod external;
 pub mod extfile;
 pub mod fbk;
+pub mod fbkout;
 pub mod funcs;
 pub mod lexer;
 pub mod mapping;

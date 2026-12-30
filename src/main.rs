@@ -24,6 +24,7 @@ Uso: rsqld [opções]
   --trace               mostra cada pacote recebido, para diagnóstico (inclui valores de parâmetros)
   --set-password        define a senha do SYSDBA, lida de RSQL_PASSWORD, e sai
   --restore FBK BANCO   cria um banco a partir de uma cópia do gbak do Firebird, sem abrir a porta, e sai
+  --backup BANCO FBK    grava uma cópia para o gbak do Firebird, mais FBK.sql com o que rodar depois, e sai
   --help                mostra esta ajuda
 
 Na primeira execução a senha do SYSDBA vem da variável RSQL_PASSWORD. Sem ela, uma
@@ -41,6 +42,7 @@ fn main() {
     let mut external: Vec<PathBuf> = vec![];
     let mut no_mapping = false;
     let mut restore: Option<(String, String)> = None;
+    let mut backup: Option<(String, String)> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| fail(format!("falta o valor de {a}")));
@@ -63,6 +65,7 @@ fn main() {
             "--no-mapping" => no_mapping = true,
             "--trace" => trace = true,
             "--set-password" => set = true,
+            "--backup" => backup = Some((val(), val())),
             "--restore" => restore = Some((val(), val())),
             "--help" | "-h" => {
                 print!("{HELP}");
@@ -105,10 +108,18 @@ fn main() {
     if set {
         return;
     }
-    if let Some((from, to)) = restore {
-        let abs = |p: &str| std::path::absolute(p).unwrap_or_else(|e| fail(format!("{p}: {e}"))).display().to_string();
+    // As cópias são relativas ao diretório atual; os bancos, ao diretório de dados, como numa conexão.
+    let abs = |p: &str| std::path::absolute(p).unwrap_or_else(|e| fail(format!("{p}: {e}"))).display().to_string();
+    if let Some((from, to)) = backup {
         let srv = Server::new(Config { data_dir: data, restrict: false, external, sync, require_crypt: crypt, trace }, sec);
-        // A cópia é relativa ao diretório atual; o banco, ao diretório de dados, como numa conexão.
+        match srv.export(&from, &abs(&to), false, "SYSDBA") {
+            Ok(log) => print!("{log}"),
+            Err(e) => fail(e.message()),
+        }
+        return;
+    }
+    if let Some((from, to)) = restore {
+        let srv = Server::new(Config { data_dir: data, restrict: false, external, sync, require_crypt: crypt, trace }, sec);
         match srv.restore(&abs(&from), &to, &Default::default(), "SYSDBA") {
             Ok((db, log)) => {
                 print!("{log}");

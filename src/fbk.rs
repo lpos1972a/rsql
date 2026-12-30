@@ -29,7 +29,7 @@ const BATCH: (usize, usize) = (20_000, 32 << 20);
 /// Tamanho que nenhum atributo ou registro legítimo alcança.
 const HUGE: usize = 1 << 30;
 
-mod rec {
+pub(crate) mod rec {
     pub const DATABASE: u8 = 1;
     pub const DOMAIN: u8 = 2;
     pub const RELATION: u8 = 3;
