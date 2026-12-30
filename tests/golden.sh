@@ -13,7 +13,7 @@ for f in ${@:-expr query join dml psql feat priv}; do
     sed "s|&DB|$db|g; s|password 'masterkey'|password '$ISC_PASSWORD'|" "sql/$f.sql"; echo "commit; connect '$db' user 'sysdba' password '$ISC_PASSWORD'; drop database;"; } > "$tmp/$f.sql"
   "${ISQL:-isql}" -q -user sysdba -i "$tmp/$f.sql" 2>&1 |
     sed -E "s|$tmp|/tmp|; s/^( *)[0-9a-f]+:[0-9a-f]+ \$/\1ID /; s/ +[0-9a-f]+:[0-9a-f]+ ?/ BLOB /g" > "$tmp/$f.out"
-  n=$(diff <(sed 's/ *$//' "golden/$f.out") <(sed 's/ *$//' "$tmp/$f.out") | tee "$tmp/$f.diff" | grep -c '^[<>]')
+  n=$(diff <(sed -E 's/ *$//; s/^ *ID$/ID/' "golden/$f.out") <(sed -E 's/ *$//; s/^ *ID$/ID/' "$tmp/$f.out") | tee "$tmp/$f.diff" | grep -c '^[<>]')
   echo "$f: $n linhas diferentes de $(wc -l < "golden/$f.out")"
   [ "$n" = 0 ] || { rc=1; [ -n "$V" ] && cat "$tmp/$f.diff"; }
 done

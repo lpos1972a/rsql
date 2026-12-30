@@ -442,8 +442,8 @@ fn substring(c: &Cx, a: &[Value]) -> Res<Value> {
     let n = (end - start).max(0) as usize;
     if let Value::Blob(b) = &a[0] {
         if b.sub != 1 {
-            let s = (start as usize).min(b.data.len());
-            return Ok(Value::Blob(Blob::make(b.sub, b.cs, b.data[s..s.saturating_add(n).min(b.data.len())].to_vec())));
+            let s = (start as usize).min(b.len());
+            return Ok(Value::Blob(Blob::make(b.sub, b.cs, b.data()?[s..s.saturating_add(n).min(b.len())].to_vec())));
         }
     }
     let s = txt(c, &a[0]);
@@ -837,7 +837,7 @@ fn table() -> &'static [FuncDef] {
                 if a.iter().all(Value::is_null) { return Ok(Value::Null); }
                 let mut o: Vec<u8> = vec![];
                 for v in a.iter().filter(|v| !v.is_null()) {
-                    if let Value::Blob(b) = cast(v, c.desc, &c.sess)? { o.extend_from_slice(&b.data); }
+                    if let Value::Blob(b) = cast(v, c.desc, &c.sess)? { o.extend_from_slice(&b.data()?); }
                 }
                 let Ty::Blob(sub) = c.desc.ty else { return Ok(Value::Null) };
                 Ok(Value::Blob(Blob::make(sub, c.desc.cs, o)))

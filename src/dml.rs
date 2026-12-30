@@ -137,9 +137,13 @@ impl Att {
         let r = self.rel_c(&rel.name)?;
         let t = self.table(rel, &c.tx)?;
         let g = self.db.take_snap();
-        let mut rows = vec![];
-        t.scan(&self.db, Snap { tx: c.tx.id, cn: g.cn }, 0, u64::MAX, usize::MAX, &mut rows);
-        rows.iter().try_for_each(|(_, row)| self.check_parents(c, &r, row, None))
+        let mut from = Some(0);
+        while let Some(n) = from {
+            let mut rows = vec![];
+            from = t.scan(&self.db, Snap { tx: c.tx.id, cn: g.cn }, n, u64::MAX, 1024, &mut rows)?;
+            rows.iter().try_for_each(|(_, row)| self.check_parents(c, &r, row, None))?;
+        }
+        Ok(())
     }
 
     fn validate(&self, c: &Ctx, r: &RelC, row: &Row, update: bool) -> Res<()> {
@@ -239,7 +243,7 @@ impl Att {
                 let c = Ctx { tx: c.tx.clone(), snap: self.db.take_snap() };
                 let mut rows = vec![];
                 let range = crate::store::Range { lo: key.clone(), hi: crate::store::prefix_end(&key) };
-                t.index_scan(&self.db, c.snap(), k.index, &range, None, false, usize::MAX, &mut rows);
+                t.index_scan(&self.db, c.snap(), k.index, &range, None, false, usize::MAX, &mut rows)?;
                 let child = self.rel_c(&k.child.name)?;
                 for (n, row) in rows {
                     let rec = Rec { row, rel: k.child.id, recno: n };
@@ -323,13 +327,16 @@ impl Att {
     /// Reescreve todos os registros de uma tabela, para mudanças de estrutura.
     pub fn rewrite(&self, c: &Ctx, rel: &Relation, mut f: impl FnMut(Vec<Value>) -> Res<Vec<Value>>) -> Res<()> {
         let t = self.table(rel, &c.tx)?;
-        let mut rows = vec![];
-        t.scan(&self.db, Snap { tx: c.tx.id, cn: self.db.take_snap().cn }, 0, u64::MAX, usize::MAX, &mut rows);
         let c = Ctx { tx: c.tx.clone(), snap: self.db.take_snap() };
-        for (n, r) in rows {
-            let new: Row = f(r.to_vec())?.into();
-            if self.write(&c, &t, || t.write(&self.db, c.snap(), n, Some(new.clone())))?.is_some() {
-                c.tx.log(&t, n);
+        let (mut from, end) = (Some(0), t.read().next_recno());
+        while let Some(at) = from {
+            let mut rows = vec![];
+            from = t.scan(&self.db, c.snap(), at, end, 1024, &mut rows)?;
+            for (n, r) in rows {
+                let new: Row = f(r.to_vec())?.into();
+                if self.write(&c, &t, || t.write(&self.db, c.snap(), n, Some(new.clone())))?.is_some() {
+                    c.tx.log(&t, n);
+                }
             }
         }
         Ok(())
@@ -953,7 +960,7 @@ impl Run<'_, '_> {
     /// Versão atual do registro, que um gatilho pode ter mudado durante a instrução.
     fn fresh(&self, f: &Frame, r: Rec) -> Res<Option<Rec>> {
         let t = self.att.table(&self.d.target.rel, &f.ctx.tx)?;
-        Ok(t.get(&self.att.db, f.ctx.snap(), r.recno).map(|row| Rec { row, ..r }))
+        Ok(t.get(&self.att.db, f.ctx.snap(), r.recno)?.map(|row| Rec { row, ..r }))
     }
     /// Registro antigo do destino: o da tabela ou a linha montada da visão.
     fn old(&self, f: &mut Frame) -> Res<Option<Rec>> {

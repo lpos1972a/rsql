@@ -387,6 +387,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
+name = "redb"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "rsql"
 version = "0.1.0"
 dependencies = [
@@ -400,6 +409,7 @@ dependencies = [
  "md-5",
  "num-bigint",
  "num-traits",
+ "redb",
  "serde",
  "serde_json",
  "sha1",

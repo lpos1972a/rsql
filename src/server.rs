@@ -18,7 +18,7 @@ use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AO};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 pub const VERSION: &str = "LI-V5.0.5.0 Firebird 5.0";
 const MAX_PROTO: u16 = 18;
@@ -42,7 +42,6 @@ struct Open {
     _lock: std::fs::File,
     db: Arc<Db>,
     atts: usize,
-    stamp: Option<(SystemTime, u64)>,
 }
 
 pub struct Server {
@@ -55,11 +54,6 @@ pub struct Server {
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
-fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(p).ok()?;
-    Some((m.modified().ok()?, m.len()))
-}
-
 impl Server {
     pub fn new(cfg: Config, sec: Security) -> Arc<Server> {
         Arc::new(Server { cfg, sec: Arc::new(sec), dbs: Mutex::default(), conns: AtomicUsize::new(0) })
@@ -127,19 +121,15 @@ impl Server {
         let p = self.path(name)?;
         let mut m = lock(&self.dbs);
         if let Some(o) = m.get_mut(&p) {
-            // Sem conexões, o arquivo pode ter sido trocado por fora.
-            if o.atts > 0 || o.stamp == stamp(&p) {
-                o.atts += 1;
-                return Ok(o.db.clone());
-            }
-            m.remove(&p);
+            o.atts += 1;
+            return Ok(o.db.clone());
         }
         if !p.exists() {
             return Err(gds("io_error").s("open").s(name).gds("io_open_err").gds("random").s("No such file or directory"));
         }
         let lock = own(&p)?;
         let db = Db::open(&p, self.cfg.sync, make_key)?;
-        m.insert(p, Open { db: db.clone(), atts: 1, stamp: None, _lock: lock });
+        m.insert(p, Open { db: db.clone(), atts: 1, _lock: lock });
         Ok(db)
     }
     fn create(&self, name: &str, cs: u8, owner: &str, overwrite: bool) -> Res<Arc<Db>> {
@@ -159,7 +149,7 @@ impl Server {
         m.remove(&p);
         let lock = own(&p)?;
         let db = Db::create(&p, cs, owner, self.cfg.sync)?;
-        m.insert(p, Open { db: db.clone(), atts: 1, stamp: None, _lock: lock });
+        m.insert(p, Open { db: db.clone(), atts: 1, _lock: lock });
         Ok(db)
     }
     /// Cria um banco a partir de uma cópia feita pelo serviço de backup.
@@ -189,7 +179,12 @@ impl Server {
             tmp.push(".restore");
             let tmp = PathBuf::from(tmp);
             std::fs::copy(&src, &tmp)?;
-            if let Err(e) = Db::open(&tmp, false, make_key) {
+            let r = Db::open(&tmp, false, make_key).map(|db| db.shutdown());
+            // Uma cópia no formato antigo é convertida, e o original dela não interessa.
+            let mut old = tmp.clone().into_os_string();
+            old.push(".v1");
+            let _ = std::fs::remove_file(old);
+            if let Err(e) = r {
                 let _ = std::fs::remove_file(&tmp);
                 return Err(e);
             }
@@ -207,7 +202,9 @@ impl Server {
             if let Err(e) = db.close() {
                 eprintln!("{}: {}", db.path.display(), e.message());
             }
-            o.stamp = stamp(&db.path);
+            // Sem conexões, solta o arquivo, que pode então ser copiado ou trocado por fora.
+            db.shutdown();
+            m.remove(&db.path);
         }
     }
     fn drop_db(&self, db: &Arc<Db>) -> Res<()> {
@@ -254,9 +251,7 @@ fn report(verb: &str, c: &crate::catalog::Catalog) -> String {
 }
 /// Só sobrescreve arquivos que sejam bancos RSQL.
 fn is_ours(p: &Path) -> bool {
-    use std::io::Read;
-    let mut b = [0u8; 8];
-    std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut b)).is_ok() && &b == b"RSQLDB01"
+    crate::disk::format_of(p).is_some()
 }
 
 // ---------------------------------------------------------------- autenticação
@@ -936,7 +931,7 @@ impl Conn {
                 let h = self.blob_id(h);
                 let b = self.blobs.remove(&h).ok_or_else(|| gds("bad_segstr_handle"))?;
                 if b.write {
-                    self.remember(Arc::new(Blob { id: b.id, sub: b.sub, cs: b.cs, data: b.data }));
+                    self.remember(Blob::with_id(b.id, b.sub, b.cs, b.data));
                 }
                 ok(0)
             }
@@ -1276,11 +1271,11 @@ impl Conn {
                 _ => {}
             }
         }
-        if b.sub == 1 && sub == 1 && b.cs != to && b.cs > 1 && to > 1 && !b.data.is_ascii() {
-            let s = charset::decode(b.cs, &b.data).ok_or_else(|| gds("malformed_string"))?;
+        if b.sub == 1 && sub == 1 && b.cs != to && b.cs > 1 && to > 1 && !b.data()?.is_ascii() {
+            let s = charset::decode(b.cs, &b.data()?).ok_or_else(|| gds("malformed_string"))?;
             return charset::encode(to, &s).ok_or_else(|| gds("arith_except").gds("transliteration_failed"));
         }
-        Ok(b.data.clone())
+        Ok(b.data()?.into_owned())
     }
     /// Valores recebidos, com os tipos em que vieram.
     fn incoming(&self, v: Vec<Value>, f: &[Fmt], want: &[Desc]) -> Res<Vec<(Value, Desc)>> {
@@ -1310,12 +1305,12 @@ impl Conn {
                             Some(w) if w.is_blob() && Ty::Blob(b.sub) != w.ty && b.sub == 0 => {
                                 let Ty::Blob(s) = w.ty else { continue };
                                 d = Desc { ty: w.ty, cs, ..d };
-                                Value::Blob(Arc::new(Blob { id: b.id, sub: s, cs, data: b.data.clone() }))
+                                Value::Blob(b.retag(s, cs))
                             }
                             // Um blob binário entregue a um texto traz os bytes no charset da coluna.
                             Some(w) if w.is_text() && b.sub == 0 => {
                                 d = Desc { ty: Ty::Blob(1), cs: w.cs, ..d };
-                                Value::Blob(Arc::new(Blob { id: b.id, sub: 1, cs: w.cs, data: b.data.clone() }))
+                                Value::Blob(b.retag(1, w.cs))
                             }
                             _ => Value::Blob(b),
                         }

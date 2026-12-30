@@ -124,6 +124,7 @@ impl Cursor {
                     v.push(att.eval(e, &mut self.f)?);
                 }
                 v.reverse();
+                crate::value::read_failure()?;
                 Ok(Some(v))
             }
             State::Rows(v) => Ok(v.pop_front()),

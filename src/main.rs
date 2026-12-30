@@ -15,6 +15,7 @@ Uso: rsqld [opções]
   --data DIRETÓRIO      diretório dos bancos com caminho relativo e dos usuários (padrão ./data)
   --restrict            só permite bancos dentro do diretório de dados
   --require-crypt       recusa clientes sem cifra na conexão
+  --cache MB            memória para dados lidos do disco (padrão 512)
   --no-sync             não espera o disco no commit (mais rápido, pode perder dados em queda de energia)
   --trace               mostra cada pacote recebido, para diagnóstico (inclui valores de parâmetros)
   --set-password        define a senha do SYSDBA, lida de RSQL_PASSWORD, e sai
@@ -41,6 +42,10 @@ fn main() {
             "--data" => data = val().into(),
             "--restrict" => restrict = true,
             "--require-crypt" => crypt = true,
+            "--cache" => {
+                let mb: usize = val().parse().unwrap_or_else(|_| fail("valor inválido para --cache"));
+                rsql::disk::set_cache(mb.saturating_mul(1 << 20));
+            }
             "--no-sync" => sync = false,
             "--trace" => trace = true,
             "--set-password" => set = true,

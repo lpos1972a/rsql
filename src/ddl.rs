@@ -253,7 +253,7 @@ impl D<'_> {
             Ddl::SetStatistics(n) => {
                 let i = self.index(n)?;
                 if let Some(r) = self.cat().relations.get(&i.table) {
-                    a.table(r, &self.c.tx)?.update_stats(i.id);
+                    a.table(r, &self.c.tx)?.update_stats(i.id)?;
                 }
                 Ok(())
             }

@@ -5,6 +5,7 @@ use crate::datetime as dt;
 use crate::decimal::Dec;
 use crate::error::*;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU64, Ordering as AO};
 use std::sync::Arc;
@@ -16,22 +17,77 @@ pub struct Blob {
     pub id: u64,
     pub sub: i16,
     pub cs: u8,
-    pub data: Vec<u8>,
+    body: Body,
+}
+/// Conteúdo de um blob: em memória ou ainda no arquivo do banco.
+#[derive(Debug)]
+enum Body {
+    Mem(Vec<u8>),
+    Disk(Arc<crate::disk::BlobRef>),
 }
 
 static BLOB_ID: AtomicU64 = AtomicU64::new(1 << 32 | 1);
 
 impl Blob {
     pub fn make(sub: i16, cs: u8, data: Vec<u8>) -> Arc<Blob> {
-        Arc::new(Blob { id: BLOB_ID.fetch_add(1, AO::Relaxed), sub, cs, data })
+        Self::with_id(BLOB_ID.fetch_add(1, AO::Relaxed), sub, cs, data)
+    }
+    pub fn with_id(id: u64, sub: i16, cs: u8, data: Vec<u8>) -> Arc<Blob> {
+        Arc::new(Blob { id, sub, cs, body: Body::Mem(data) })
+    }
+    pub fn stored(sub: i16, cs: u8, r: Arc<crate::disk::BlobRef>) -> Arc<Blob> {
+        Arc::new(Blob { id: BLOB_ID.fetch_add(1, AO::Relaxed), sub, cs, body: Body::Disk(r) })
+    }
+    /// O mesmo conteúdo com outro subtipo ou charset.
+    pub fn retag(&self, sub: i16, cs: u8) -> Arc<Blob> {
+        let body = match &self.body {
+            Body::Mem(d) => Body::Mem(d.clone()),
+            Body::Disk(r) => Body::Disk(r.clone()),
+        };
+        Arc::new(Blob { id: self.id, sub, cs, body })
+    }
+    pub fn stored_as(&self) -> Option<&crate::disk::BlobRef> {
+        match &self.body {
+            Body::Disk(r) => Some(r),
+            Body::Mem(_) => None,
+        }
+    }
+    pub fn len(&self) -> usize {
+        match &self.body {
+            Body::Mem(d) => d.len(),
+            Body::Disk(r) => r.len,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn data(&self) -> Res<Cow<'_, [u8]>> {
+        Ok(match &self.body {
+            Body::Mem(d) => Cow::Borrowed(d),
+            Body::Disk(r) => Cow::Owned(r.read()?),
+        })
+    }
+    /// Conteúdo para contas que não podem falhar no meio. Uma falha de leitura fica anotada
+    /// e é devolvida por `read_failure`, que toda gravação e toda linha entregue consultam.
+    pub fn data_noted(&self) -> Cow<'_, [u8]> {
+        self.data().unwrap_or_else(|e| {
+            READ_FAILURE.with(|f| *f.borrow_mut() = Some(e));
+            Cow::Borrowed(&[])
+        })
     }
     pub fn text(&self) -> String {
-        charset::decode(self.cs, &self.data).unwrap_or_else(|| self.data.iter().map(|&b| b as char).collect())
+        let d = self.data_noted();
+        charset::decode(self.cs, &d).unwrap_or_else(|| d.iter().map(|&b| b as char).collect())
     }
+}
+thread_local!(static READ_FAILURE: std::cell::RefCell<Option<Error>> = const { std::cell::RefCell::new(None) });
+/// Falha de leitura de blob ocorrida nesta thread desde a última consulta.
+pub fn read_failure() -> Res<()> {
+    READ_FAILURE.with(|f| f.borrow_mut().take()).map_or(Ok(()), Err)
 }
 impl PartialEq for Blob {
     fn eq(&self, o: &Blob) -> bool {
-        self.data == o.data
+        self.len() == o.len() && matches!((self.data(), o.data()), (Ok(a), Ok(b)) if a == b)
     }
 }
 
@@ -354,7 +410,7 @@ impl Value {
     pub fn bytes(&self, s: &Sess) -> Vec<u8> {
         match self {
             Value::Bytes(b) => b.to_vec(),
-            Value::Blob(b) => b.data.clone(),
+            Value::Blob(b) => b.data_noted().into_owned(),
             v => v.to_text(s).into_bytes(),
         }
     }
@@ -487,7 +543,7 @@ pub fn cast(v: &Value, d: &Desc, s: &Sess) -> Res<Value> {
                 }
                 Value::Blob(b) => {
                     if d.cs == charset::OCTETS {
-                        fit_bytes(&mut b.data.clone(), n, pad)?
+                        fit_bytes(&mut b.data()?.into_owned(), n, pad)?
                     } else {
                         let t = charset::convert(&b.text(), b.cs, d.cs).ok_or_else(|| gds("transliteration_failed"))?;
                         fit_text(&t, d, n, pad)?
@@ -514,7 +570,7 @@ pub fn cast(v: &Value, d: &Desc, s: &Sess) -> Res<Value> {
                     let t = charset::convert(&b.text(), b.cs, d.cs).ok_or_else(|| gds("transliteration_failed"))?;
                     charset::encode(d.cs, &t).ok_or_else(|| gds("transliteration_failed"))?
                 } else {
-                    b.data.clone()
+                    b.data()?.into_owned()
                 };
                 Value::Blob(Blob::make(sub, d.cs, data))
             }
@@ -788,7 +844,7 @@ pub fn compare(a: &Value, b: &Value, c: Coll) -> Ordering {
         (Blob(_), _) | (_, Blob(_)) => {
             let s = Sess::default();
             let raw = |v: &Value| match v {
-                Blob(b) if b.sub != 1 => Some(b.data.clone()),
+                Blob(b) if b.sub != 1 => Some(b.data_noted().into_owned()),
                 _ => None,
             };
             if let (Some(x), Some(y)) = (raw(a), raw(b)) {

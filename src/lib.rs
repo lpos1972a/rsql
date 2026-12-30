@@ -9,6 +9,7 @@ pub mod compile;
 pub mod datetime;
 pub mod ddl;
 pub mod decimal;
+pub mod disk;
 pub mod dml;
 pub mod error;
 pub mod events;

@@ -1,15 +1,23 @@
-//! Armazenamento: tabelas em memória com versões por registro (MVCC), log de escrita
-//! antecipada (WAL) e instantâneos periódicos em disco.
+//! Armazenamento: base em disco com os registros até o último checkpoint, versões recentes em
+//! memória (MVCC) e log de escrita antecipada (WAL).
 //!
-//! Durabilidade: `commit` só retorna após o `fsync` do WAL. Na abertura, o último
-//! instantâneo é carregado e o WAL é reaplicado; um registro final incompleto é descartado.
+//! Um registro alterado depois do checkpoint tem em memória tudo o que alguma visão ainda pode
+//! precisar dele, inclusive uma cópia da versão que está na base, e por isso encobre a base.
+//! O checkpoint leva à base as versões confirmadas e tira da memória o que todos já enxergam.
+//!
+//! Durabilidade: `commit` só retorna após o `fsync` do WAL. Na abertura, o WAL posterior ao
+//! último checkpoint é reaplicado; um registro final incompleto é descartado.
+//!
+//! Ordem das travas: estado da base, WAL, tabela, situação das transações.
 
 use crate::catalog::*;
+use crate::disk::{self, blocks_def, io, keys_def, Base, BlockTab, BytesTab, Sorter, BLOCK};
 use crate::error::*;
 use crate::value::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use redb::{ReadableTable, ReadableTableMetadata, TableHandle};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering as AO};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard};
@@ -29,14 +37,45 @@ pub struct IndexData {
     pub unique: bool,
     /// Quantas colunas; a unicidade ignora chaves totalmente nulas.
     pub key: KeyFn,
+    /// Chaves de todas as versões dos registros em memória.
     map: BTreeSet<(Box<[u8]>, u64)>,
+    /// Chaves dos registros da base: chave seguida do número do registro.
+    disk: Option<BytesTab>,
     distinct_hint: u64,
+}
+impl IndexData {
+    fn len(&self) -> usize {
+        self.map.len() + self.disk.as_ref().and_then(|d| d.len().ok()).unwrap_or(0) as usize
+    }
+}
+/// Registros de uma tabela na base.
+struct DiskTab {
+    blocks: BlockTab,
+    count: u64,
+    /// Primeiro número de registro que não está na base.
+    next: u64,
+    /// Soma dos blocos, sem os blobs guardados à parte.
+    bytes: u64,
+}
+/// O que se guarda de cada tabela além dos registros.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TabInfo {
+    count: u64,
+    next: u64,
+    bytes: u64,
+    /// Chaves distintas de cada índice, segundo a última contagem.
+    distinct: HashMap<u32, u64>,
 }
 
 #[derive(Default)]
 pub struct TableData {
+    id: u32,
+    /// Registros com versões em memória.
     rows: BTreeMap<u64, Ver>,
     next: u64,
+    /// Registros existentes, contando os que ainda não foram confirmados.
+    live: u64,
+    disk: Option<DiskTab>,
     indexes: Vec<IndexData>,
 }
 
@@ -73,6 +112,10 @@ impl From<Error> for Conflict {
     }
 }
 
+/// Transação das cópias de registros da base e das exclusões que todos já enxergam.
+const BASE: u64 = 0;
+/// Transação das versões recuperadas do log.
+const REPLAYED: u64 = 1;
 const ACTIVE: u64 = 0;
 const DEAD: u64 = u64::MAX;
 
@@ -136,6 +179,12 @@ impl MonAtt {
 }
 
 pub struct Db {
+    base: Option<Arc<Base>>,
+    state: Mutex<disk::State>,
+    /// Tabelas da base a eliminar no próximo checkpoint.
+    trash: Mutex<Vec<String>>,
+    /// Índices construídos na base por transações ainda não confirmadas.
+    pending: Mutex<BTreeSet<u32>>,
     pub atts: Mutex<BTreeMap<u64, MonAtt>>,
     pub path: PathBuf,
     tip: RwLock<Tip>,
@@ -201,19 +250,53 @@ macro_rules! wr {
 }
 
 impl TableData {
-    fn visible<'a>(v: &'a Ver, tip: &Tip, s: Snap) -> Option<&'a Row> {
+    /// Versão que `s` enxerga.
+    fn seen<'a>(v: &'a Ver, tip: &Tip, s: Snap) -> Option<&'a Ver> {
         let mut v = Some(v);
         while let Some(x) = v {
-            if x.tx == s.tx {
-                return x.data.as_ref();
+            if x.tx == s.tx && x.tx != BASE {
+                return Some(x);
             }
             let st = tip.state(x.tx);
             if st != ACTIVE && st != DEAD && st <= s.cn {
-                return x.data.as_ref();
+                return Some(x);
             }
             v = x.prev.as_deref();
         }
         None
+    }
+    fn visible<'a>(v: &'a Ver, tip: &Tip, s: Snap) -> Option<&'a Row> {
+        Self::seen(v, tip, s).and_then(|v| v.data.as_ref())
+    }
+    /// Registro da base, sem olhar o que há em memória.
+    fn stored(&self, db: &Db, recno: u64) -> Res<Option<Row>> {
+        let (Some(d), Some(b)) = (&self.disk, &db.base) else { return Ok(None) };
+        if recno >= d.next {
+            return Ok(None);
+        }
+        Ok(b.block(self.id, &d.blocks, recno / BLOCK)?.and_then(|b| b.get(recno).cloned()))
+    }
+    /// Traz o registro para a memória, com suas chaves, antes de alterá-lo.
+    fn pull(&mut self, db: &Db, recno: u64) -> Res<bool> {
+        if self.rows.contains_key(&recno) {
+            return Ok(true);
+        }
+        let Some(row) = self.stored(db, recno)? else { return Ok(false) };
+        for ix in &mut self.indexes {
+            if let Some(k) = (ix.key)(&row)? {
+                ix.map.insert((k.into_boxed_slice(), recno));
+            }
+        }
+        self.rows.insert(recno, Ver { tx: BASE, data: Some(row), prev: None });
+        Ok(true)
+    }
+    /// Tira da memória um registro cuja única versão é a da base.
+    fn drop_copy(&mut self, recno: u64) {
+        if self.rows.get(&recno).is_some_and(|h| h.tx == BASE && h.prev.is_none() && h.data.is_some()) {
+            if let Some(Ver { data: Some(d), .. }) = self.rows.remove(&recno) {
+                self.drop_keys(recno, &[d]);
+            }
+        }
     }
     fn drop_keys(&mut self, recno: u64, dead: &[Row]) {
         let head = self.rows.get(&recno);
@@ -258,21 +341,137 @@ impl TableData {
             }
         }
         let st = tip.state(head.tx);
-        if head.data.is_none() && head.prev.is_none() && st != ACTIVE && st != DEAD && st <= oldest {
-            self.rows.remove(&recno);
+        if head.data.is_none() && head.prev.is_none() && head.tx != BASE && st != ACTIVE && st != DEAD && st <= oldest {
+            self.live = self.live.saturating_sub(1);
+            if self.disk.as_ref().is_some_and(|d| recno < d.next) {
+                // Precisa encobrir a base até o próximo checkpoint.
+                head.tx = BASE;
+            } else {
+                self.rows.remove(&recno);
+            }
         }
         if !dead.is_empty() {
             self.drop_keys(recno, &dead);
         }
     }
     pub fn len(&self) -> usize {
-        self.rows.len()
+        self.live as usize
     }
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.live == 0
     }
     pub fn next_recno(&self) -> u64 {
         self.next
+    }
+    fn index_entries<'a>(&'a self, ix: &'a IndexData, lo: &[u8], hi: Option<&[u8]>, after: Option<&(Box<[u8]>, u64)>, rev: bool) -> Res<Entries<'a>> {
+        use std::ops::Bound::{self, *};
+        let first = (Box::<[u8]>::from(lo), 0);
+        let end = hi.map(|h| (Box::<[u8]>::from(h), 0));
+        let empty = |a: &(Box<[u8]>, u64), b: &(Box<[u8]>, u64)| a > b;
+        let (from, to): (Bound<(Box<[u8]>, u64)>, Bound<(Box<[u8]>, u64)>) = match (after, rev) {
+            (Some(a), false) => (Excluded(a.clone()), end.map_or(Unbounded, Excluded)),
+            (Some(a), true) => (Included(first), Excluded(a.clone())),
+            (None, _) => (Included(first), end.map_or(Unbounded, Excluded)),
+        };
+        let none = match (&from, &to) {
+            (Included(a) | Excluded(a), Excluded(b)) => empty(a, b) || a == b,
+            _ => false,
+        };
+        let raw = |b: &Bound<(Box<[u8]>, u64)>, limit: bool| match b {
+            // O fim do intervalo é um prefixo, não uma chave completa.
+            Excluded(e) if limit && !(rev && after.is_some()) => Excluded(e.0.to_vec()),
+            Excluded(e) => Excluded(disk_key(&e.0, e.1)),
+            Included(e) => Included(e.0.to_vec()),
+            Unbounded => Unbounded,
+        };
+        let disk = match &ix.disk {
+            Some(d) if !none => {
+                let (a, b) = (raw(&from, false), raw(&to, true));
+                Some(d.range((a.as_ref().map(|v| v.as_slice()), b.as_ref().map(|v| v.as_slice()))).map_err(io)?)
+            }
+            _ => None,
+        };
+        let mem = if none { ix.map.range((Included((Box::<[u8]>::from([]), 0)), Excluded((Box::<[u8]>::from([]), 0)))) } else { ix.map.range((from, to)) };
+        let mut e = Entries { rows: &self.rows, disk, mem, rev, d: None, m: None };
+        e.fill_disk()?;
+        e.fill_mem();
+        Ok(e)
+    }
+}
+
+fn disk_key(k: &[u8], recno: u64) -> Vec<u8> {
+    let mut v = Vec::with_capacity(k.len() + 8);
+    v.extend_from_slice(k);
+    v.extend_from_slice(&recno.to_be_bytes());
+    v
+}
+fn split_key(b: &[u8]) -> (&[u8], u64) {
+    let (k, n) = b.split_at(b.len().saturating_sub(8));
+    (k, n.try_into().map_or(0, u64::from_be_bytes))
+}
+
+/// Entradas de índice em ordem, juntando a base e a memória.
+struct Entries<'a> {
+    rows: &'a BTreeMap<u64, Ver>,
+    disk: Option<redb::Range<'a, &'static [u8], ()>>,
+    mem: std::collections::btree_set::Range<'a, (Box<[u8]>, u64)>,
+    rev: bool,
+    d: Option<redb::AccessGuard<'a, &'static [u8]>>,
+    m: Option<&'a (Box<[u8]>, u64)>,
+}
+enum Entry<'a> {
+    Mem(&'a (Box<[u8]>, u64)),
+    Disk(redb::AccessGuard<'a, &'static [u8]>),
+}
+impl Entry<'_> {
+    fn key(&self) -> &[u8] {
+        match self {
+            Entry::Mem(e) => &e.0,
+            Entry::Disk(g) => split_key(g.value()).0,
+        }
+    }
+    fn recno(&self) -> u64 {
+        match self {
+            Entry::Mem(e) => e.1,
+            Entry::Disk(g) => split_key(g.value()).1,
+        }
+    }
+}
+impl<'a> Entries<'a> {
+    fn fill_disk(&mut self) -> Res<()> {
+        self.d = None;
+        let Some(r) = &mut self.disk else { return Ok(()) };
+        while let Some(e) = if self.rev { r.next_back() } else { r.next() } {
+            let k = e.map_err(io)?.0;
+            // As chaves de um registro em memória estão todas em memória.
+            if !self.rows.contains_key(&split_key(k.value()).1) {
+                self.d = Some(k);
+                break;
+            }
+        }
+        Ok(())
+    }
+    fn fill_mem(&mut self) {
+        self.m = if self.rev { self.mem.next_back() } else { self.mem.next() };
+    }
+    fn next(&mut self) -> Res<Option<Entry<'a>>> {
+        let disk_first = match (&self.d, self.m) {
+            (None, None) => return Ok(None),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (Some(d), Some(m)) => {
+                let o = split_key(d.value()).cmp(&(&*m.0, m.1));
+                if self.rev { o.is_gt() } else { o.is_lt() }
+            }
+        };
+        if disk_first {
+            let d = self.d.take();
+            self.fill_disk()?;
+            return Ok(d.map(Entry::Disk));
+        }
+        let m = self.m.take();
+        self.fill_mem();
+        Ok(m.map(Entry::Mem))
     }
 }
 
@@ -282,6 +481,18 @@ pub struct Range {
     pub lo: Vec<u8>,
     /// Limite superior exclusivo; `None` = até o fim.
     pub hi: Option<Vec<u8>>,
+}
+
+fn distinct_of<'a>(it: impl Iterator<Item = Res<&'a [u8]>>) -> Res<u64> {
+    let (mut n, mut last) = (0, None);
+    for k in it {
+        let k = k?;
+        if last != Some(k) {
+            n += 1;
+            last = Some(k);
+        }
+    }
+    Ok(n)
 }
 
 /// Menor chave maior que todas as que começam com `p`.
@@ -298,87 +509,117 @@ pub fn prefix_end(p: &[u8]) -> Option<Vec<u8>> {
 
 impl Table {
     pub fn new(id: u32, temp: bool) -> Arc<Table> {
-        Arc::new(Table { id, temp, data: RwLock::new(TableData { next: 1, ..Default::default() }) })
+        Arc::new(Table { id, temp, data: RwLock::new(TableData { id, next: 1, ..Default::default() }) })
     }
     pub fn read(&self) -> RwLockReadGuard<'_, TableData> {
         rd!(self.data)
     }
-    /// Lê até `max` registros visíveis a partir de `from`.
-    pub fn scan(&self, db: &Db, s: Snap, from: u64, to: u64, max: usize, out: &mut Vec<(u64, Row)>) -> Option<u64> {
+    /// Quanto custa buscar um registro ao acaso, em relação a lê-lo em sequência.
+    pub fn fetch_cost(&self) -> f64 {
+        let size = self.read().disk.as_ref().map_or(0, |d| d.bytes) as f64 * 3.0;
+        let miss = 1.0 - disk::cache_size() as f64 / size.max(1.0);
+        1.0 + 30.0 * miss.max(0.0)
+    }
+    /// Lê até `max` registros visíveis a partir de `from`; devolve de onde continuar.
+    pub fn scan(&self, db: &Db, s: Snap, from: u64, to: u64, max: usize, out: &mut Vec<(u64, Row)>) -> Res<Option<u64>> {
         let t = self.read();
         let tip = rd!(db.tip);
-        for (n, v) in t.rows.range(from..to.max(from)) {
-            if let Some(r) = TableData::visible(v, &tip, s) {
-                out.push((*n, r.clone()));
-                if out.len() >= max {
-                    return Some(n + 1);
+        let mut n = from;
+        while n < to {
+            let block = match (&t.disk, &db.base) {
+                (Some(d), Some(b)) if n < d.next => b.block_from(t.id, &d.blocks, n / BLOCK)?,
+                _ => None,
+            };
+            // Antes do bloco só há registros em memória; dentro dele, os dois se intercalam.
+            let (stored, end) = match &block {
+                Some((k, b)) => (&b.rows[b.rows.partition_point(|r| r.0 < n)..], (k + 1) * BLOCK),
+                None => (&[][..], to),
+            };
+            let mut mem = t.rows.range(n..end.min(to)).peekable();
+            let mut disk = stored.iter().take_while(|r| r.0 < to).peekable();
+            loop {
+                let (m, d) = (mem.peek().map(|x| *x.0), disk.peek().map(|x| x.0));
+                let found = if m.is_some_and(|m| d.is_none_or(|d| m <= d)) {
+                    if m == d {
+                        disk.next();
+                    }
+                    mem.next().and_then(|(n, v)| TableData::visible(v, &tip, s).map(|r| (*n, r.clone())))
+                } else if d.is_some() {
+                    disk.next().cloned()
+                } else {
+                    break;
+                };
+                if let Some(r) = found {
+                    let at = r.0;
+                    out.push(r);
+                    if out.len() >= max {
+                        return Ok(Some(at + 1));
+                    }
                 }
             }
+            n = end;
         }
-        None
+        Ok(None)
     }
-    pub fn get(&self, db: &Db, s: Snap, recno: u64) -> Option<Row> {
+    pub fn get(&self, db: &Db, s: Snap, recno: u64) -> Res<Option<Row>> {
         let t = self.read();
-        let v = t.rows.get(&recno)?;
-        TableData::visible(v, &rd!(db.tip), s).cloned()
+        match t.rows.get(&recno) {
+            Some(v) => Ok(TableData::visible(v, &rd!(db.tip), s).cloned()),
+            None => t.stored(db, recno),
+        }
     }
     /// Lê até `max` entradas de índice no intervalo, a partir de `after`.
     #[allow(clippy::too_many_arguments)]
     pub fn index_scan(
         &self, db: &Db, s: Snap, index: u32, r: &Range, after: Option<&(Box<[u8]>, u64)>, rev: bool, max: usize,
         out: &mut Vec<(u64, Row)>,
-    ) -> Option<(Box<[u8]>, u64)> {
-        use std::ops::Bound;
+    ) -> Res<Option<(Box<[u8]>, u64)>> {
         let t = self.read();
         let tip = rd!(db.tip);
-        let ix = t.indexes.iter().find(|i| i.id == index)?;
-        let first = || (r.lo.clone().into_boxed_slice(), 0);
+        let Some(ix) = t.indexes.iter().find(|i| i.id == index) else { return Ok(None) };
+        let mut it = t.index_entries(ix, &r.lo, r.hi.as_deref(), after, rev)?;
+        let mut last: Option<(u64, Arc<disk::Block>)> = None;
         let mut n = 0;
-        let mut step = |e: &(Box<[u8]>, u64)| -> Option<(Box<[u8]>, u64)> {
-            if let Some(d) = t.rows.get(&e.1).and_then(|v| TableData::visible(v, &tip, s)) {
-                // A entrada pode ser de outra versão do registro.
-                if matches!((ix.key)(d), Ok(Some(k)) if *k == *e.0) {
-                    out.push((e.1, d.clone()));
+        while let Some(e) = it.next()? {
+            let recno = e.recno();
+            match &e {
+                Entry::Mem(e) => {
+                    if let Some(d) = t.rows.get(&recno).and_then(|v| TableData::visible(v, &tip, s)) {
+                        // A entrada pode ser de outra versão do registro.
+                        if (ix.key)(d)?.is_some_and(|k| *k == *e.0) {
+                            out.push((recno, d.clone()));
+                        }
+                    }
+                }
+                Entry::Disk(_) => {
+                    let b = recno / BLOCK;
+                    if last.as_ref().is_none_or(|l| l.0 != b) {
+                        last = match (&t.disk, &db.base) {
+                            (Some(d), Some(base)) => base.block(t.id, &d.blocks, b)?.map(|x| (b, x)),
+                            _ => None,
+                        };
+                    }
+                    let row = last.as_ref().and_then(|l| l.1.get(recno)).ok_or_else(|| gds("db_corrupt").s("index entry without record"))?;
+                    out.push((recno, row.clone()));
                 }
             }
             n += 1;
-            (n >= max).then(|| e.clone())
-        };
-        if rev {
-            let hi = match (after, &r.hi) {
-                (Some(a), _) => Bound::Excluded(a.clone()),
-                (None, Some(h)) => Bound::Excluded((h.clone().into_boxed_slice(), 0)),
-                _ => Bound::Unbounded,
-            };
-            if matches!(&hi, Bound::Excluded(h) if *h <= first()) {
-                return None;
-            }
-            return ix.map.range((Bound::Included(first()), hi)).rev().find_map(&mut step);
-        }
-        let lo = match after {
-            Some(a) => Bound::Excluded(a.clone()),
-            None => Bound::Included(first()),
-        };
-        for e in ix.map.range((lo, Bound::Unbounded)) {
-            if r.hi.as_ref().is_some_and(|h| *e.0 >= **h) {
-                return None;
-            }
-            if let Some(x) = step(e) {
-                return Some(x);
+            if n >= max {
+                return Ok(Some((e.key().into(), recno)));
             }
         }
-        None
+        Ok(None)
     }
-    /// Transação que gravou a versão mais recente do registro.
-    pub fn version(&self, recno: u64) -> Option<u64> {
-        self.read().rows.get(&recno).map(|v| v.tx)
+    /// Transação que gravou a versão mais recente do registro; zero se já está na base.
+    pub fn version(&self, recno: u64) -> u64 {
+        self.read().rows.get(&recno).map_or(0, |v| v.tx)
     }
     pub fn has_index(&self, index: u32) -> bool {
         self.read().indexes.iter().any(|i| i.id == index)
     }
     pub fn index_stats(&self, index: u32) -> (usize, u64) {
         let t = self.read();
-        t.indexes.iter().find(|i| i.id == index).map_or((0, 0), |i| (i.map.len(), i.distinct_hint))
+        t.indexes.iter().find(|i| i.id == index).map_or((0, 0), |i| (i.len(), i.distinct_hint))
     }
 
     fn check_unique(t: &TableData, tip: &Tip, tx: u64, recno: u64, keys: &[Option<Vec<u8>>]) -> Result<(), Conflict> {
@@ -388,15 +629,14 @@ impl Table {
             if !ix.unique || k.iter().all(|b| *b == 0) {
                 continue;
             }
-            let lo = (k.clone().into_boxed_slice(), 0);
-            for e in ix.map.range(lo..) {
-                if *e.0 != **k {
-                    break;
-                }
-                if e.1 == recno {
+            let mut it = t.index_entries(ix, k, prefix_end(k).as_deref(), None, false)?;
+            while let Some(e) = it.next()? {
+                let n = e.recno();
+                if n == recno || e.key() != &**k {
                     continue;
                 }
-                let Some(h) = t.rows.get(&e.1) else { continue };
+                let Entry::Mem(_) = e else { return Err(Conflict::Duplicate(ix.id, k.clone())) };
+                let Some(h) = t.rows.get(&n) else { continue };
                 let same = |d: &Option<Row>| d.as_ref().is_some_and(|d| matches!((ix.key)(d), Ok(Some(x)) if x == *k));
                 let hit = same(&h.data);
                 if h.tx != tx && tip.state(h.tx) == ACTIVE {
@@ -414,9 +654,11 @@ impl Table {
     pub fn insert(&self, db: &Db, tx: u64, row: Row) -> Result<u64, Conflict> {
         let mut t = wr!(self.data);
         let keys = t.indexes.iter().map(|i| (i.key)(&row)).collect::<Res<Vec<_>>>()?;
+        read_failure()?;
         let n = t.next;
         Self::check_unique(&t, &rd!(db.tip), tx, n, &keys)?;
         t.next += 1;
+        t.live += 1;
         t.rows.insert(n, Ver { tx, data: Some(row), prev: None });
         for (ix, k) in t.indexes.iter_mut().zip(keys) {
             if let Some(k) = k {
@@ -430,13 +672,14 @@ impl Table {
     fn place(&self, db: &Db, tx: u64, recno: u64, row: Option<Row>) -> Result<(), Conflict> {
         let mut g = wr!(self.data);
         let t = &mut *g;
-        if t.rows.contains_key(&recno) {
+        if t.pull(db, recno)? {
             drop(g);
             return self.write(db, Snap { tx, cn: u64::MAX >> 1 }, recno, row);
         }
         let Some(row) = row else { return Ok(()) };
         let keys = t.indexes.iter().map(|i| (i.key)(&row)).collect::<Res<Vec<_>>>()?;
         t.next = t.next.max(recno + 1);
+        t.live += 1;
         t.rows.insert(recno, Ver { tx, data: Some(row), prev: None });
         for (ix, k) in t.indexes.iter_mut().zip(keys) {
             if let Some(k) = k {
@@ -450,6 +693,9 @@ impl Table {
     pub fn write(&self, db: &Db, s: Snap, recno: u64, row: Option<Row>) -> Result<(), Conflict> {
         let mut g = wr!(self.data);
         let t = &mut *g;
+        if !t.pull(db, recno)? {
+            return Err(Conflict::Gone);
+        }
         {
             let h = t.rows.get(&recno).ok_or(Conflict::Gone)?;
             if h.tx != s.tx {
@@ -467,6 +713,7 @@ impl Table {
         if let Some(r) = &row {
             keys = t.indexes.iter().map(|i| (i.key)(r)).collect::<Res<Vec<_>>>()?;
             Self::check_unique(t, &rd!(db.tip), s.tx, recno, &keys)?;
+            read_failure()?;
         }
         if let Some(h) = t.rows.get_mut(&recno) {
             let old = std::mem::replace(h, Ver { tx: s.tx, data: row, prev: None });
@@ -484,11 +731,12 @@ impl Table {
     pub fn lock_row(&self, db: &Db, s: Snap, recno: u64) -> Result<(), Conflict> {
         let cur = {
             let t = self.read();
-            let h = t.rows.get(&recno).ok_or(Conflict::Gone)?;
-            if h.tx == s.tx && h.data.is_some() {
-                return Ok(());
+            match t.rows.get(&recno) {
+                Some(h) if h.tx == s.tx && h.data.is_some() => return Ok(()),
+                Some(h) => h.data.clone(),
+                None => t.stored(db, recno)?,
             }
-            h.data.clone().ok_or(Conflict::Gone)?
+            .ok_or(Conflict::Gone)?
         };
         self.write(db, s, recno, Some(cur))
     }
@@ -499,10 +747,9 @@ impl Table {
         let tip = rd!(db.tip);
         let Some(ix) = t.indexes.iter().find(|i| i.id == index) else { return Ok(false) };
         let mut wait = None;
-        for e in ix.map.range((prefix.to_vec().into_boxed_slice(), 0)..) {
-            if !e.0.starts_with(prefix) {
-                break;
-            }
+        let mut it = t.index_entries(ix, prefix, prefix_end(prefix).as_deref(), None, false)?;
+        while let Some(e) = it.next()? {
+            let Entry::Mem(e) = e else { return Ok(true) };
             let Some(h) = t.rows.get(&e.1) else { continue };
             let same = |d: &Option<Row>| d.as_ref().is_some_and(|d| matches!((ix.key)(d), Ok(Some(x)) if *x == *e.0));
             let hit = same(&h.data);
@@ -530,16 +777,24 @@ impl Table {
             Some(p) => *h = *p,
             None => {
                 t.rows.remove(&recno);
+                t.live = t.live.saturating_sub(1);
             }
         }
         if let Some(d) = dead {
             t.drop_keys(recno, &[d]);
         }
+        t.drop_copy(recno);
     }
 
     /// Cria e preenche um índice; falha em duplicidade.
     pub fn add_index(&self, db: &Db, tx: u64, id: u32, unique: bool, key: KeyFn) -> Result<(), Conflict> {
+        // A parte da base exige exclusividade com o checkpoint, que não pode esperar pela tabela.
+        let state = self.read().disk.as_ref().is_some_and(|d| d.count > 0).then(|| lock(&db.state));
         let mut t = wr!(self.data);
+        if state.is_none() && t.disk.as_ref().is_some_and(|d| d.count > 0) {
+            drop(t);
+            return self.add_index(db, tx, id, unique, key);
+        }
         let mut map = BTreeSet::new();
         let mut seen: HashMap<Vec<u8>, u64> = HashMap::new();
         let tip = rd!(db.tip);
@@ -559,37 +814,83 @@ impl Table {
                 x = v.prev.as_deref();
             }
         }
-        let mut distinct = 0;
-        let mut last: Option<&[u8]> = None;
-        for (k, _) in &map {
-            if last != Some(k) {
-                distinct += 1;
-                last = Some(k);
-            }
-        }
-        t.indexes.retain(|i| i.id != id);
-        t.indexes.push(IndexData { id, unique, key, map, distinct_hint: distinct });
-        Ok(())
-    }
-    pub fn drop_index(&self, id: u32) {
-        wr!(self.data).indexes.retain(|i| i.id != id);
-    }
-    pub fn update_stats(&self, id: u32) {
-        let mut t = wr!(self.data);
-        if let Some(i) = t.indexes.iter_mut().find(|i| i.id == id) {
-            let (mut n, mut last): (u64, Option<&[u8]>) = (0, None);
-            for (k, _) in &i.map {
-                if last != Some(k) {
-                    n += 1;
-                    last = Some(k);
+        drop(tip);
+        let mut distinct = distinct_of(map.iter().map(|e| Ok(&*e.0)))?;
+        let mut part = None;
+        if let (Some(d), Some(base), true) = (&t.disk, &db.base, state.is_some()) {
+            let mut sort: Sorter<()> = Sorter::new(&db.work_dir());
+            for e in d.blocks.iter().map_err(io)? {
+                let (b, v) = e.map_err(io)?;
+                let b = b.value() * BLOCK;
+                for (n, row) in base.decode(t.id, v.value())? {
+                    if let Some(k) = key(&row)? {
+                        sort.push(&mut (), disk_key(&k, b + n), ())?;
+                    }
                 }
             }
+            read_failure()?;
+            let name = format!("i{id}");
+            let w = base.writer()?;
+            w.delete_table(keys_def(&name)).map_err(io)?;
+            {
+                let mut out = w.open_table(keys_def(&name)).map_err(io)?;
+                let mut sorted = sort.finish(&mut ())?;
+                let (mut last, mut live): (Vec<u8>, bool) = (vec![], false);
+                while let Some((e, ())) = sorted.next(&())? {
+                    out.insert(&*e, ()).map_err(io)?;
+                    let (k, n) = split_key(&e);
+                    if k != last {
+                        distinct += 1;
+                        last = k.to_vec();
+                        live = false;
+                    }
+                    // Registros em memória já foram conferidos por sua versão atual.
+                    if unique && !t.rows.contains_key(&n) && !k.iter().all(|b| *b == 0) {
+                        if live || seen.contains_key(k) {
+                            return Err(Conflict::Duplicate(id, last));
+                        }
+                        live = true;
+                    }
+                }
+            }
+            db.set_pending(&w, id, true)?;
+            w.commit().map_err(io)?;
+            lock(&db.trash).retain(|x| *x != name);
+            part = Some(base.reader()?.open_table(keys_def(&name)).map_err(io)?);
+        }
+        t.indexes.retain(|i| i.id != id);
+        t.indexes.push(IndexData { id, unique, key, map, disk: part, distinct_hint: distinct });
+        Ok(())
+    }
+    pub fn drop_index(&self, db: &Db, id: u32) {
+        wr!(self.data).indexes.retain(|i| i.id != id);
+        if !self.temp {
+            lock(&db.trash).push(format!("i{id}"));
+        }
+    }
+    pub fn update_stats(&self, id: u32) -> Res<()> {
+        let n = {
+            let t = self.read();
+            let Some(ix) = t.indexes.iter().find(|i| i.id == id) else { return Ok(()) };
+            let mut it = t.index_entries(ix, &[], None, None, false)?;
+            let (mut n, mut last) = (0, None::<Vec<u8>>);
+            while let Some(e) = it.next()? {
+                if last.as_deref() != Some(e.key()) {
+                    n += 1;
+                    last = Some(e.key().to_vec());
+                }
+            }
+            n
+        };
+        if let Some(i) = wr!(self.data).indexes.iter_mut().find(|i| i.id == id) {
             i.distinct_hint = n;
         }
+        Ok(())
     }
     pub fn clear(&self) {
         let mut t = wr!(self.data);
         t.rows.clear();
+        t.live = 0;
         for i in &mut t.indexes {
             i.map.clear();
         }
@@ -733,7 +1034,7 @@ impl Tx {
         }
         let mut wal = lock(&self.db.wal);
         let undo = lock(&self.undo).clone();
-        let l = Limbo { tx: None, desc: Arc::new(desc.to_vec()), since: crate::datetime::now_utc(), data: Db::changes(&undo).0 };
+        let l = Limbo { tx: None, desc: Arc::new(desc.to_vec()), since: crate::datetime::now_utc(), data: Db::changes(&undo)?.0 };
         let mut buf = vec![];
         l.put(self.id, &mut buf);
         self.db.append(&mut wal, buf)?;
@@ -792,7 +1093,11 @@ impl Db {
         Db {
             atts: Mutex::default(),
             path: path.to_path_buf(),
-            tip: RwLock::new(Tip { base: 1, states: VecDeque::new(), last_cn: 1 }),
+            base: None,
+            state: Mutex::default(),
+            trash: Mutex::default(),
+            pending: Mutex::default(),
+            tip: RwLock::new(Tip { base: REPLAYED + 1, states: VecDeque::new(), last_cn: 1 }),
             tables: RwLock::default(),
             gens: RwLock::default(),
             gens_dirty: AtomicBool::new(false),
@@ -980,7 +1285,10 @@ impl Db {
                 DdlEffect::CreatedTable(id) => {
                     wr!(self.tables).remove(id);
                 }
-                DdlEffect::CreatedIndex(t, id) => t.drop_index(*id),
+                DdlEffect::CreatedIndex(t, id) => {
+                    t.drop_index(self, *id);
+                    lock(&self.pending).remove(id);
+                }
                 DdlEffect::CreatedGen(id) => {
                     wr!(self.gens).remove(id);
                 }
@@ -990,7 +1298,8 @@ impl Db {
     }
 
     /// Registros alterados, no formato do log.
-    fn changes(undo: &[Undo]) -> (Vec<u8>, Vec<(Arc<Table>, u64)>) {
+    #[allow(clippy::type_complexity)]
+    fn changes(undo: &[Undo]) -> Res<(Vec<u8>, Vec<(Arc<Table>, u64)>)> {
         let mut rows: BTreeSet<(u32, u64)> = BTreeSet::new();
         let mut touched: Vec<(Arc<Table>, u64)> = vec![];
         for u in undo {
@@ -1007,7 +1316,7 @@ impl Db {
                     buf.push(1);
                     put_u32(&mut buf, t.id);
                     put_u64(&mut buf, *n);
-                    put_row(&mut buf, r);
+                    put_row(&mut buf, r)?;
                 }
                 None => {
                     buf.push(2);
@@ -1016,7 +1325,7 @@ impl Db {
                 }
             }
         }
-        (buf, touched)
+        Ok((buf, touched))
     }
 
     fn commit(self: &Arc<Self>, tx: &Tx) -> Res<()> {
@@ -1035,8 +1344,19 @@ impl Db {
             self.end_tx(tx.id, 1);
             return Ok(());
         }
+        // Quem grava mais rápido que o checkpoint espera por ele, para a memória não crescer sem fim.
+        while self.checkpointing.load(AO::Acquire) && lock(&self.wal).bytes > 4 * wal_limit() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let mut wal = lock(&self.wal);
-        let (mut buf, touched) = Self::changes(&undo);
+        let (mut buf, touched) = match Self::changes(&undo) {
+            Ok(x) => x,
+            Err(e) => {
+                *lock(&tx.undo) = undo;
+                *lock(&tx.effects) = effects;
+                return Err(e);
+            }
+        };
         if prepared {
             buf.push(6);
             put_u64(&mut buf, tx.id);
@@ -1062,9 +1382,16 @@ impl Db {
             for e in &effects {
                 match e {
                     DdlEffect::DroppedTable(id) => {
-                        wr!(self.tables).remove(id);
+                        if let Some(t) = wr!(self.tables).remove(id) {
+                            let mut trash = lock(&self.trash);
+                            trash.extend([format!("t{id}"), format!("o{id}")]);
+                            trash.extend(t.read().indexes.iter().map(|i| format!("i{}", i.id)));
+                        }
                     }
-                    DdlEffect::DroppedIndex(t, id) => t.drop_index(*id),
+                    DdlEffect::DroppedIndex(t, id) => t.drop_index(self, *id),
+                    DdlEffect::CreatedIndex(_, id) => {
+                        lock(&self.pending).remove(id);
+                    }
                     DdlEffect::DroppedGen(id) => {
                         wr!(self.gens).remove(id);
                     }
@@ -1079,7 +1406,7 @@ impl Db {
             t.set(tx.id, cn);
             cn
         };
-        let big = wal.bytes > 64 << 20;
+        let big = wal.bytes > wal_limit();
         drop(wal);
         {
             let mut g = lock(&self.gc);
@@ -1162,89 +1489,184 @@ impl Db {
         Ok(())
     }
 
-    /// Grava um instantâneo consistente e descarta o WAL anterior a ele.
+    fn base(&self) -> Res<&Arc<Base>> {
+        self.base.as_ref().ok_or_else(|| gds("unavailable"))
+    }
+    /// Diretório dos arquivos temporários.
+    pub fn work_dir(&self) -> PathBuf {
+        self.path.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(std::env::temp_dir, Path::to_path_buf)
+    }
+    fn set_pending(&self, w: &redb::WriteTransaction, id: u32, on: bool) -> Res<()> {
+        let mut p = lock(&self.pending);
+        if on {
+            p.insert(id);
+        }
+        Base::put_meta(w, "pending", &ids(&p))
+    }
+
+    /// Leva à base o que foi confirmado e descarta o WAL anterior.
     pub fn checkpoint(self: &Arc<Self>) -> Res<()> {
-        self.image(None)
+        let Some(base) = &self.base else { return Ok(()) };
+        let mut state = lock(&self.state);
+        // Antes de listar os índices: o que for eliminado depois fica para a próxima vez.
+        let trash = std::mem::take(&mut *lock(&self.trash));
+        let r = self.fold(base, &mut state, &trash);
+        if r.is_err() {
+            lock(&self.trash).extend(trash);
+        }
+        r
     }
-    /// Cópia consistente do banco em outro arquivo, sem interromper o uso.
-    pub fn backup(self: &Arc<Self>, to: &Path) -> Res<()> {
-        self.image(Some(to))
-    }
-    fn image(self: &Arc<Self>, copy: Option<&Path>) -> Res<()> {
-        let (snap, cat, mut gens, seq, tables) = {
+    fn fold(self: &Arc<Self>, base: &Arc<Base>, state: &mut disk::State, trash: &[String]) -> Res<()> {
+        let (snap, cat, gens, limbo, pending, seq, tables) = {
             let mut wal = lock(&self.wal);
-            if copy.is_none() {
+            // Os segmentos do log são contíguos: só passa ao seguinte se o atual existe.
+            if self.wal_path(wal.seq).exists() {
                 wal.seq += 1;
                 wal.file = None;
                 wal.bytes = 0;
             }
-            let snap = self.take_snap();
             let tables: Vec<_> = rd!(self.tables).values().cloned().collect();
-            let mut gens = self.gens_record();
-            lock(&self.limbo).iter().for_each(|(id, l)| l.put(*id, &mut gens));
-            (snap, self.catalog(), gens, wal.seq, tables)
+            let mut limbo = vec![];
+            lock(&self.limbo).iter().for_each(|(id, l)| l.put(*id, &mut limbo));
+            let pending = ids(&lock(&self.pending));
+            (self.take_snap(), self.catalog(), self.gens_record(), limbo, pending, wal.seq, tables)
         };
-        if copy.is_some() {
-            // Uma cópia não leva transações pendentes nem depende do log.
-            gens = self.gens_record();
+        let known: HashSet<u32> = cat.relations.values().map(|r| r.id).collect();
+        let s = Snap { tx: BASE, cn: snap.cn };
+        let w = base.writer()?;
+        let mut later = vec![];
+        for name in trash {
+            // Alguém ainda pode ter em mãos um blob de uma tabela eliminada.
+            if name.strip_prefix('o').and_then(|t| t.parse().ok()).is_some_and(|t| {
+                base.forget_table(t);
+                base.in_use(t, None)
+            }) {
+                later.push(name.clone());
+                continue;
+            }
+            if name.starts_with('i') {
+                w.delete_table(keys_def(name)).map_err(io)?;
+            } else {
+                w.delete_table(blocks_def(name)).map_err(io)?;
+            }
         }
-        let dest = copy.unwrap_or(&self.path);
-        let mut tmp = dest.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        {
-            let mut w = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
-            w.write_all(MAGIC)?;
-            w.write_all(&seq.to_le_bytes())?;
-            let mut put = |b: Vec<u8>| -> Res<()> {
-                w.write_all(&(b.len() as u32).to_le_bytes())?;
-                w.write_all(&crc32fast::hash(&b).to_le_bytes())?;
-                w.write_all(&b)?;
-                Ok(())
-            };
-            let mut b = vec![3];
-            let j = serde_json::to_vec(&*cat).map_err(|e| gds("random").s(e.to_string()))?;
-            put_u32(&mut b, j.len() as u32);
-            b.extend(j);
-            put(b)?;
-            put(gens)?;
-            // tx = 0 nunca coincide com uma transação real.
-            let s = Snap { tx: 0, cn: snap.cn };
-            for t in tables.iter().filter(|t| !t.temp && cat.relations.values().any(|r| r.id == t.id)) {
-                let mut from = Some(0);
-                while let Some(f) = from {
-                    let mut rows = vec![];
-                    from = t.scan(self, s, f, u64::MAX, 1000, &mut rows);
-                    let mut b = vec![];
-                    for (n, r) in rows {
-                        b.push(1);
-                        put_u32(&mut b, t.id);
-                        put_u64(&mut b, n);
-                        put_row(&mut b, &r);
-                    }
-                    if !b.is_empty() {
-                        put(b)?;
-                    }
+        state.dead.retain(|(t, id)| {
+            if base.in_use(*t, Some(*id)) {
+                return true;
+            }
+            // Uma falha aqui só deixa espaço ocupado.
+            if known.contains(t) {
+                if let Ok(mut o) = w.open_table(blocks_def(&format!("o{t}"))) {
+                    let _ = o.remove(*id);
                 }
             }
-            put(vec![9])?;
-            w.flush()?;
-            w.get_ref().sync_all()?;
+            false
+        });
+        let mut done: Vec<(Arc<Table>, Folded)> = vec![];
+        for t in tables.iter().filter(|t| known.contains(&t.id)) {
+            done.push((t.clone(), t.fold(self, base, &w, s, state)?));
         }
-        std::fs::rename(&tmp, dest)?;
-        if let Some(d) = dest.parent() {
-            if let Ok(d) = File::open(d) {
-                let _ = d.sync_all();
+        let hints: HashMap<u32, TabInfo> = done
+            .iter()
+            .map(|(t, f)| (t.id, TabInfo { count: f.count, next: f.next, bytes: f.bytes, distinct: t.read().indexes.iter().map(|i| (i.id, i.distinct_hint)).collect() }))
+            .collect();
+        let json = |e: serde_json::Error| gds("random").s(e.to_string());
+        Base::put_meta(&w, "catalog", &serde_json::to_vec(&*cat).map_err(json)?)?;
+        Base::put_meta(&w, "gens", &gens)?;
+        Base::put_meta(&w, "limbo", &limbo)?;
+        Base::put_meta(&w, "pending", &pending)?;
+        Base::put_meta(&w, "seq", &seq.to_le_bytes())?;
+        Base::put_meta(&w, "tables", &serde_json::to_vec(&hints).map_err(json)?)?;
+        Base::put_meta(&w, "blobs", &serde_json::to_vec(&(state.next_blob, &state.dead)).map_err(json)?)?;
+        w.commit().map_err(io)?;
+        lock(&self.trash).extend(later);
+
+        // Passa cada tabela à nova base e libera a memória do que todos já enxergam.
+        let r = base.reader()?;
+        for (t, f) in &done {
+            let mut g = wr!(t.data);
+            let d = &mut *g;
+            d.disk = Some(DiskTab { blocks: r.open_table(blocks_def(&format!("t{}", t.id))).map_err(io)?, count: f.count, next: f.next, bytes: f.bytes });
+            let mut whole = true;
+            for ix in &mut d.indexes {
+                if f.indexes.iter().any(|(id, key)| *id == ix.id && Arc::ptr_eq(key, &ix.key)) {
+                    ix.disk = Some(r.open_table(keys_def(&format!("i{}", ix.id))).map_err(io)?);
+                } else {
+                    // Criado durante o checkpoint: a base ainda não tem suas chaves.
+                    whole = false;
+                }
+            }
+            base.forget(t.id, &f.blocks);
+            if !whole {
+                continue;
+            }
+            let oldest = self.oldest();
+            let dirty: Vec<u64> = d.rows.iter().filter(|(_, v)| v.prev.is_some()).map(|(n, _)| *n).collect();
+            let tip = rd!(self.tip);
+            dirty.into_iter().for_each(|n| d.prune(n, &tip, oldest));
+            let mut gone = 0;
+            d.rows.retain(|_, v| {
+                let st = tip.state(v.tx);
+                let keep = v.prev.is_some() || st == ACTIVE || st == DEAD || st > oldest.min(s.cn);
+                if !keep && v.data.is_none() && v.tx != BASE {
+                    gone += 1;
+                }
+                keep
+            });
+            d.live = d.live.saturating_sub(gone);
+            let TableData { rows, indexes, .. } = d;
+            for ix in indexes {
+                if rows.is_empty() {
+                    ix.map.clear();
+                } else {
+                    ix.map.retain(|e| rows.contains_key(&e.1));
+                }
             }
         }
-        if copy.is_some() {
-            return Ok(());
-        }
+        drop(snap);
         let mut old = seq - 1;
         while old > 0 && std::fs::remove_file(self.wal_path(old)).is_ok() {
             old -= 1;
         }
         Ok(())
+    }
+
+    /// Cópia consistente do banco em outro arquivo, sem interromper o uso.
+    pub fn backup(self: &Arc<Self>, to: &Path) -> Res<()> {
+        self.checkpoint()?;
+        let _state = lock(&self.state);
+        let r = self.base()?.reader()?;
+        let tmp = suffixed(to, ".tmp");
+        let copy = Base::create(&tmp)?;
+        let w = copy.writer()?;
+        for h in r.list_tables().map_err(io)? {
+            let name = h.name();
+            match name.as_bytes().first() {
+                Some(b'i') => {
+                    let (from, mut out) = (r.open_table(keys_def(name)).map_err(io)?, w.open_table(keys_def(name)).map_err(io)?);
+                    for e in from.iter().map_err(io)? {
+                        out.insert(e.map_err(io)?.0.value(), ()).map_err(io)?;
+                    }
+                }
+                Some(b't' | b'o') => {
+                    let (from, mut out) = (r.open_table(blocks_def(name)).map_err(io)?, w.open_table(blocks_def(name)).map_err(io)?);
+                    for e in from.iter().map_err(io)? {
+                        let (k, v) = e.map_err(io)?;
+                        out.insert(k.value(), v.value()).map_err(io)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (k, v) in self.base()?.meta()? {
+            Base::put_meta(&w, &k, &v)?;
+        }
+        // A cópia não leva transações pendentes nem depende do log.
+        Base::put_meta(&w, "limbo", &[])?;
+        Base::put_meta(&w, "seq", &1u64.to_le_bytes())?;
+        w.commit().map_err(io)?;
+        copy.close();
+        replace(&tmp, to)
     }
 
     /// Elimina os logs de um banco que vai ser substituído.
@@ -1277,96 +1699,203 @@ impl Db {
         o
     }
     pub fn create(path: &Path, charset: u8, owner: &str, sync: bool) -> Res<Arc<Db>> {
-        let db = Arc::new(Db::blank(path, sync));
         let mut g = [0u8; 16];
         let _ = getrandom::fill(&mut g);
         let h = crate::lexer::hex(&g);
         let guid = format!("{{{}-{}-{}-{}-{}}}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]);
         let mut cat = Catalog { version: 1, next_id: 128, charset, owner: owner.into(), created: crate::datetime::now_utc(), guid, ..Default::default() };
         cat.roles.insert("RDB$ADMIN".into(), Role { owner: "SYSDBA".into(), comment: None });
-        *wr!(db.catalog) = Arc::new(cat);
         Self::remove_logs(path);
-        db.checkpoint()?;
-        Ok(db)
+        Self::write_new(path, Loader { catalog: Some(cat), ..Default::default() }, 1, |_, _| Err(gds("unavailable")))?;
+        Self::open(path, sync, |_, _| Err(gds("unavailable")))
     }
 
-    /// Abre o banco. `make_key` constrói as funções de chave dos índices do catálogo.
-    pub fn open(path: &Path, sync: bool, make_key: impl Fn(&Catalog, &Index) -> Res<KeyFn>) -> Res<Arc<Db>> {
-        let name = path.display().to_string();
-        let mut f = BufReader::with_capacity(1 << 20, File::open(path).map_err(|e| {
-            gds("io_error").s("open").s(&name).gds("io_open_err").gds("random").s(e.to_string())
-        })?);
-        let bad = || gds("bad_db_format").s(&name);
+    /// Grava um arquivo novo com o conteúdo dado e o põe no lugar de `path`.
+    fn write_new(path: &Path, mut st: Loader, seq: u64, make_key: impl Fn(&Catalog, &Index) -> Res<KeyFn>) -> Res<()> {
+        let tmp = suffixed(path, ".tmp");
+        let mut db = Db::blank(&tmp, false);
+        let base = Base::create(&tmp)?;
+        db.base = Some(base.clone());
+        let db = Arc::new(db);
+        lock(&db.wal).seq = seq;
+        let limbo = std::mem::take(&mut st.limbo);
+        db.fill(st, HashMap::new(), &HashSet::new(), make_key)?;
+        db.revive(limbo)?;
+        // Sem log próprio, o checkpoint grava tudo e mantém o número do segmento.
+        db.checkpoint()?;
+        db.shutdown();
+        replace(&tmp, path)
+    }
+
+    /// Converte um banco do formato antigo, guardando o original com o sufixo `.v1`.
+    fn upgrade(path: &Path, make_key: impl Fn(&Catalog, &Index) -> Res<KeyFn>) -> Res<()> {
+        let bad = || gds("bad_db_format").s(path.display().to_string());
+        let mut f = BufReader::with_capacity(1 << 20, File::open(path)?);
         let mut head = [0u8; 16];
         f.read_exact(&mut head).map_err(|_| bad())?;
-        if &head[..8] != MAGIC {
-            return Err(bad());
-        }
-        let mut seq = u64::from_le_bytes(head[8..].try_into().unwrap_or_default());
-        let db = Arc::new(Db::blank(path, sync));
+        let first = u64::from_le_bytes(head[8..].try_into().unwrap_or_default());
         let mut st = Loader::default();
-        let mut complete = false;
-        while let Some(rec) = read_rec(&mut f) {
+        loop {
+            let Some(rec) = read_rec(&mut f) else { return Err(gds("db_corrupt").s(path.display().to_string())) };
             if rec == [9] {
-                complete = true;
                 break;
             }
             st.apply(&rec).ok_or_else(bad)?;
         }
-        if !complete {
-            return Err(gds("db_corrupt").s(&name));
+        let db = Db::blank(path, false);
+        let (last, _) = db.replay(first, &mut st)?;
+        let old = suffixed(path, ".v1");
+        eprintln!("rsql: convertendo {} para o formato em disco; o original fica em {}", path.display(), old.display());
+        let _ = std::fs::remove_file(&old);
+        std::fs::hard_link(path, &old).or_else(|_| std::fs::copy(path, &old).map(|_| ()))?;
+        for seq in first..=last {
+            let from = db.wal_path(seq);
+            if from.exists() {
+                std::fs::copy(&from, suffixed(&old, &format!(".wal.{seq}")))?;
+            }
         }
-        // Reaplica os segmentos do WAL, em ordem.
+        Self::write_new(path, st, last + 1, make_key)?;
+        for seq in first..=last {
+            let _ = std::fs::remove_file(db.wal_path(seq));
+        }
+        Ok(())
+    }
+
+    /// Reaplica os segmentos do WAL a partir de `seq`; devolve o último e seu tamanho.
+    fn replay(&self, mut seq: u64, st: &mut Loader) -> Res<(u64, u64)> {
         let mut bytes = 0;
         loop {
-            let p = db.wal_path(seq);
+            let p = self.wal_path(seq);
             let Ok(w) = File::open(&p) else { break };
             let total = w.metadata()?.len();
             let mut w = BufReader::with_capacity(1 << 20, w);
             let mut good = 0u64;
             while let Some(rec) = read_rec(&mut w) {
                 good += rec.len() as u64 + 8;
-                st.apply(&rec).ok_or_else(bad)?;
+                st.apply(&rec).ok_or_else(|| gds("db_corrupt").s(self.path.display().to_string()))?;
             }
             bytes = good;
             if good < total {
                 // Cauda incompleta de uma queda: elimina antes de voltar a escrever.
                 OpenOptions::new().write(true).open(&p)?.set_len(good)?;
             }
-            if !db.wal_path(seq + 1).exists() {
+            if !self.wal_path(seq + 1).exists() {
                 break;
             }
             seq += 1;
         }
-        {
-            let mut w = lock(&db.wal);
-            w.seq = seq;
-            w.bytes = bytes;
+        Ok((seq, bytes))
+    }
+
+    /// Monta tabelas e índices a partir da base e do que o log trouxe.
+    fn fill(
+        &self, mut st: Loader, mut info: HashMap<u32, TabInfo>, stale: &HashSet<u32>,
+        make_key: impl Fn(&Catalog, &Index) -> Res<KeyFn>,
+    ) -> Res<()> {
+        let cat = Arc::new(st.catalog.take().ok_or_else(|| gds("bad_db_format").s(self.path.display().to_string()))?);
+        *wr!(self.catalog) = cat.clone();
+        for (id, v) in std::mem::take(&mut st.gens) {
+            wr!(self.gens).insert(id, Arc::new(AtomicI64::new(v)));
         }
-        let cat = Arc::new(st.catalog.ok_or_else(bad)?);
-        for (id, v) in st.gens {
-            wr!(db.gens).insert(id, Arc::new(AtomicI64::new(v)));
-        }
-        for r in cat.relations.values().filter(|r| r.kind == RelKind::Table) {
-            let t = db.create_table(r.id);
-            let rows = st.tables.remove(&r.id).unwrap_or_default();
+        let r = self.base()?.reader()?;
+        let mut have: HashSet<String> = r.list_tables().map_err(io)?.map(|t| t.name().to_string()).collect();
+        have.remove("meta");
+        for rel in cat.relations.values().filter(|r| r.kind == RelKind::Table) {
+            let t = self.create_table(rel.id);
+            let TabInfo { count, next, bytes, distinct } = info.remove(&rel.id).unwrap_or(TabInfo { next: 1, ..Default::default() });
             let mut d = wr!(t.data);
-            d.next = rows.keys().next_back().map_or(1, |n| n + 1);
-            d.rows = rows.into_iter().map(|(n, r)| (n, Ver { tx: 0, data: Some(r), prev: None })).collect();
-        }
-        *wr!(db.catalog) = cat.clone();
-        for i in cat.indexes.values().filter(|i| i.active) {
-            let Some(r) = cat.relations.get(&i.table).filter(|r| r.kind == RelKind::Table) else { continue };
-            if let Some(t) = db.table(r.id) {
-                match t.add_index(&db, 0, i.id, i.unique, make_key(&cat, i)?) {
+            (d.next, d.live) = (next, count);
+            if have.remove(&format!("t{}", rel.id)) {
+                d.disk = Some(DiskTab { blocks: r.open_table(blocks_def(&format!("t{}", rel.id))).map_err(io)?, count, next, bytes });
+            }
+            have.remove(&format!("o{}", rel.id));
+            for (n, row) in st.tables.remove(&rel.id).unwrap_or_default() {
+                let there = d.stored(self, n)?.is_some();
+                match (there, row.is_some()) {
+                    (false, true) => d.live += 1,
+                    (true, false) => d.live = d.live.saturating_sub(1),
+                    (false, false) => continue,
+                    _ => {}
+                }
+                d.next = d.next.max(n + 1);
+                let tx = if row.is_some() { REPLAYED } else { BASE };
+                d.rows.insert(n, Ver { tx, data: row, prev: None });
+            }
+            drop(d);
+            for i in cat.indexes.values().filter(|i| i.active && i.table == rel.name) {
+                let key = make_key(&cat, i)?;
+                let name = format!("i{}", i.id);
+                if !stale.contains(&i.id) && have.remove(&name) {
+                    let mut d = wr!(t.data);
+                    let mut map = BTreeSet::new();
+                    for (n, v) in &d.rows {
+                        if let Some(k) = v.data.as_ref().map(|r| key(r)).transpose()?.flatten() {
+                            map.insert((k.into_boxed_slice(), *n));
+                        }
+                    }
+                    let disk = Some(r.open_table(keys_def(&name)).map_err(io)?);
+                    let distinct_hint = distinct.get(&i.id).copied().unwrap_or(0);
+                    d.indexes.push(IndexData { id: i.id, unique: i.unique, key, map, disk, distinct_hint });
+                    continue;
+                }
+                match t.add_index(self, REPLAYED, i.id, i.unique, key) {
                     Err(Conflict::Err(e)) => return Err(e),
                     Err(_) => return Err(gds("db_corrupt").s(&i.name)),
                     Ok(()) => {}
                 }
+                lock(&self.pending).remove(&i.id);
+                have.remove(&name);
             }
         }
-        db.revive(st.limbo)?;
-        Ok(db)
+        lock(&self.trash).extend(have);
+        Ok(())
+    }
+
+    /// Abre o banco. `make_key` constrói as funções de chave dos índices do catálogo.
+    pub fn open(path: &Path, sync: bool, make_key: impl Fn(&Catalog, &Index) -> Res<KeyFn>) -> Res<Arc<Db>> {
+        let name = path.display().to_string();
+        File::open(path).map_err(|e| gds("io_error").s("open").s(&name).gds("io_open_err").gds("random").s(e.to_string()))?;
+        match disk::format_of(path) {
+            Some(1) => Self::upgrade(path, &make_key)?,
+            Some(_) => {}
+            None => return Err(gds("bad_db_format").s(&name)),
+        }
+        let mut db = Db::blank(path, sync);
+        let base = Base::open(path)?;
+        db.base = Some(base.clone());
+        let db = Arc::new(db);
+        let r = db.load(&base, make_key);
+        if r.is_err() {
+            db.shutdown();
+        }
+        r.map(|()| db)
+    }
+    fn load(self: &Arc<Self>, base: &Base, make_key: impl Fn(&Catalog, &Index) -> Res<KeyFn>) -> Res<()> {
+        let bad = || gds("db_corrupt").s(self.path.display().to_string());
+        let mut meta = base.meta()?;
+        let mut get = |k: &str| meta.remove(k).ok_or_else(bad);
+        let mut st = Loader { catalog: Some(serde_json::from_slice(&get("catalog")?).map_err(|_| bad())?), ..Default::default() };
+        st.apply(&get("gens")?).and_then(|()| st.apply(&get("limbo").ok()?)).ok_or_else(bad)?;
+        let first = u64::from_le_bytes(get("seq")?.try_into().map_err(|_| bad())?);
+        let info = serde_json::from_slice(&get("tables")?).map_err(|_| bad())?;
+        let stale = serde_json::from_slice(&get("pending")?).map_err(|_| bad())?;
+        {
+            let mut s = lock(&self.state);
+            (s.next_blob, s.dead) = serde_json::from_slice(&get("blobs")?).map_err(|_| bad())?;
+        }
+        // Segmentos já incorporados que uma queda deixou para trás.
+        let mut old = first.saturating_sub(1);
+        while old > 0 && std::fs::remove_file(self.wal_path(old)).is_ok() {
+            old -= 1;
+        }
+        let (seq, bytes) = self.replay(first, &mut st)?;
+        {
+            let mut w = lock(&self.wal);
+            (w.seq, w.bytes) = (seq, bytes);
+        }
+        let limbo = std::mem::take(&mut st.limbo);
+        self.fill(st, info, &stale, make_key)?;
+        self.revive(limbo)
     }
 
     /// Refaz as transações preparadas que o log deixou sem desfecho, com seus bloqueios.
@@ -1406,8 +1935,24 @@ impl Db {
         }
         Ok(())
     }
-    pub fn drop_files(&self) -> Res<()> {
+    /// Solta o arquivo. O que sobrar em memória não consegue mais ler nem gravar.
+    pub fn shutdown(&self) {
         self.closed.store(true, AO::Release);
+        let _state = lock(&self.state);
+        let limbo = std::mem::take(&mut *lock(&self.limbo));
+        drop(limbo);
+        for (_, t) in wr!(self.tables).drain() {
+            let mut d = wr!(t.data);
+            d.disk = None;
+            d.indexes.clear();
+        }
+        if let Some(b) = &self.base {
+            b.close();
+        }
+        lock(&self.wal).file = None;
+    }
+    pub fn drop_files(&self) -> Res<()> {
+        self.shutdown();
         let w = lock(&self.wal);
         std::fs::remove_file(&self.path)?;
         let _ = std::fs::remove_file(self.wal_path(w.seq));
@@ -1419,13 +1964,138 @@ impl Db {
     }
 }
 
-const MAGIC: &[u8; 8] = b"RSQLDB01";
+/// Tamanho do log que dispara um checkpoint. Limita também o que fica só em memória.
+fn wal_limit() -> u64 {
+    disk::work_mem().min(64 << 20) as u64
+}
+fn suffixed(p: &Path, s: &str) -> PathBuf {
+    let mut n = p.as_os_str().to_owned();
+    n.push(s);
+    n.into()
+}
+/// Põe `tmp` no lugar de `to` de forma durável.
+fn replace(tmp: &Path, to: &Path) -> Res<()> {
+    File::open(tmp)?.sync_all()?;
+    std::fs::rename(tmp, to)?;
+    if let Some(d) = to.parent() {
+        if let Ok(d) = File::open(d) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+fn ids(s: &BTreeSet<u32>) -> Vec<u8> {
+    serde_json::to_vec(s).unwrap_or_default()
+}
+
+/// O que um checkpoint gravou de uma tabela.
+struct Folded {
+    count: u64,
+    bytes: u64,
+    next: u64,
+    blocks: Vec<u64>,
+    indexes: Vec<(u32, KeyFn)>,
+}
+impl Table {
+    /// Grava na base as versões que `s` enxerga dos registros alterados.
+    fn fold(&self, db: &Db, base: &Arc<Base>, w: &redb::WriteTransaction, s: Snap, state: &mut disk::State) -> Res<Folded> {
+        let (changes, keys, (mut count, mut size), next) = {
+            let t = self.read();
+            let tip = rd!(db.tip);
+            let changes: Vec<(u64, Option<Row>)> = t
+                .rows
+                .iter()
+                .filter_map(|(n, v)| TableData::seen(v, &tip, s).map(|v| (*n, v)))
+                .filter(|(_, v)| v.tx != BASE || v.data.is_none())
+                .map(|(n, v)| (n, v.data.clone()))
+                .collect();
+            let keys: Vec<(u32, KeyFn)> = t.indexes.iter().map(|i| (i.id, i.key.clone())).collect();
+            (changes, keys, t.disk.as_ref().map_or((0, 0), |d| (d.count, d.bytes)), t.next)
+        };
+        let mut blocks = w.open_table(blocks_def(&format!("t{}", self.id))).map_err(io)?;
+        let mut blobs = w.open_table(blocks_def(&format!("o{}", self.id))).map_err(io)?;
+        let mut trees = keys.iter().map(|(id, _)| w.open_table(keys_def(&format!("i{id}"))).map_err(io)).collect::<Res<Vec<_>>>()?;
+        let mut out = Folded { count: 0, bytes: 0, next, blocks: vec![], indexes: keys.clone() };
+        // Chaves a tirar (false) e a pôr (true), aplicadas em ordem para tocar menos páginas.
+        let mut edits: Vec<Vec<(Vec<u8>, bool)>> = vec![vec![]; keys.len()];
+        let mut pending = 0;
+        let mut i = 0;
+        while i < changes.len() {
+            let b = changes[i].0 / BLOCK;
+            let old = match blocks.get(b).map_err(io)? {
+                Some(v) => {
+                    size -= v.value().len() as u64;
+                    base.decode(self.id, v.value())?
+                }
+                None => vec![],
+            };
+            let mut rows: BTreeMap<u64, Row> = old.into_iter().collect();
+            count -= rows.len() as u64;
+            let (mut kept, mut used, mut before) = (HashSet::new(), HashSet::new(), HashSet::new());
+            let of = |n: u64, r: &Row, set: &mut HashSet<(u64, u64)>| {
+                set.extend(r.iter().filter_map(|v| if let Value::Blob(b) = v { b.stored_as().map(|r| (n, r.id)) } else { None }));
+            };
+            rows.iter().for_each(|(n, r)| of(*n, r, &mut kept));
+            while let Some((n, new)) = changes.get(i).filter(|c| c.0 / BLOCK == b) {
+                let k = n % BLOCK;
+                if let Some(old) = rows.remove(&k) {
+                    of(k, &old, &mut before);
+                    for ((_, key), e) in keys.iter().zip(&mut edits) {
+                        e.extend(key(&old)?.map(|k| (disk_key(&k, *n), false)));
+                    }
+                }
+                if let Some(r) = new {
+                    for ((_, key), e) in keys.iter().zip(&mut edits) {
+                        e.extend(key(r)?.map(|k| (disk_key(&k, *n), true)));
+                    }
+                    rows.insert(k, r.clone());
+                }
+                pending += 1;
+                i += 1;
+            }
+            count += rows.len() as u64;
+            out.blocks.push(b);
+            if rows.is_empty() {
+                blocks.remove(b).map_err(io)?;
+            } else {
+                let mut store = |id: u64, d: &[u8]| blobs.insert(id, d).map(|_| ()).map_err(io);
+                let bytes = base.encode(self.id, &rows, &kept, &mut state.next_blob, &mut store, &mut used)?;
+                size += bytes.len() as u64;
+                blocks.insert(b, &*bytes).map_err(io)?;
+            }
+            state.dead.extend(before.difference(&used).map(|x| (self.id, x.1)));
+            read_failure()?;
+            if pending > 100_000 || i == changes.len() {
+                pending = 0;
+                for (e, tree) in edits.iter_mut().zip(&mut trees) {
+                    e.sort();
+                    let mut j = 0;
+                    while j < e.len() {
+                        // `false` vem antes: uma chave que saiu e voltou não muda nada.
+                        if e[j].1 {
+                            tree.insert(&*e[j].0, ()).map_err(io)?;
+                        } else if e.get(j + 1).is_some_and(|n| n.0 == e[j].0) {
+                            j += 1;
+                        } else {
+                            tree.remove(&*e[j].0).map_err(io)?;
+                        }
+                        j += 1;
+                    }
+                    e.clear();
+                }
+            }
+        }
+        (out.count, out.bytes) = (count, size);
+        Ok(out)
+    }
+}
 
 #[derive(Default)]
 struct Loader {
     catalog: Option<Catalog>,
     gens: HashMap<u32, i64>,
-    tables: HashMap<u32, BTreeMap<u64, Row>>,
+    /// `None` = registro excluído.
+    tables: HashMap<u32, BTreeMap<u64, Option<Row>>>,
     limbo: BTreeMap<u64, Limbo>,
 }
 impl Loader {
@@ -1436,11 +2106,11 @@ impl Loader {
                 1 => {
                     let (t, n) = (r.u32()?, r.u64()?);
                     let row = r.row()?;
-                    self.tables.entry(t).or_default().insert(n, row);
+                    self.tables.entry(t).or_default().insert(n, Some(row));
                 }
                 2 => {
                     let (t, n) = (r.u32()?, r.u64()?);
-                    self.tables.entry(t).or_default().remove(&n);
+                    self.tables.entry(t).or_default().insert(n, None);
                 }
                 3 => {
                     let n = r.u32()? as usize;
@@ -1481,17 +2151,29 @@ fn read_rec(f: &mut impl Read) -> Option<Vec<u8>> {
     Some(b)
 }
 
-fn put_u32(b: &mut Vec<u8>, v: u32) {
+pub fn put_u32(b: &mut Vec<u8>, v: u32) {
     b.extend_from_slice(&v.to_le_bytes());
 }
-fn put_u64(b: &mut Vec<u8>, v: u64) {
+pub fn put_u64(b: &mut Vec<u8>, v: u64) {
     b.extend_from_slice(&v.to_le_bytes());
 }
 fn put_bytes(b: &mut Vec<u8>, v: &[u8]) {
     put_u32(b, v.len() as u32);
     b.extend_from_slice(v);
 }
-pub fn put_row(b: &mut Vec<u8>, r: &[Value]) {
+fn put_var(b: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        b.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    b.push(v as u8);
+}
+pub fn put_row(b: &mut Vec<u8>, r: &[Value]) -> Res<()> {
+    put_row_with(b, r, &mut |_| Ok(None))
+}
+/// Codifica um registro. `blob` pode guardar o conteúdo de um blob em outro lugar e devolver
+/// o número com que ele será encontrado.
+pub fn put_row_with(b: &mut Vec<u8>, r: &[Value], blob: &mut dyn FnMut(&Arc<Blob>) -> Res<Option<u64>>) -> Res<()> {
     use crate::decimal::Dec;
     put_u32(b, r.len() as u32);
     for v in r {
@@ -1500,9 +2182,11 @@ pub fn put_row(b: &mut Vec<u8>, r: &[Value]) {
             Value::Bool(x) => b.push(1 + *x as u8),
             Value::Int(x, s) => match i64::try_from(*x) {
                 Ok(v) => {
-                    b.push(3);
-                    b.push(*s as u8);
-                    put_u64(b, v as u64);
+                    b.push(if *s == 0 { 19 } else { 20 });
+                    if *s != 0 {
+                        b.push(*s as u8);
+                    }
+                    put_var(b, ((v << 1) ^ (v >> 63)) as u64);
                 }
                 _ => {
                     b.push(4);
@@ -1524,8 +2208,9 @@ pub fn put_row(b: &mut Vec<u8>, r: &[Value]) {
                 Dec::NaN => b.push(9),
             },
             Value::Str(s) => {
-                b.push(10);
-                put_bytes(b, s.as_bytes());
+                b.push(21);
+                put_var(b, s.len() as u64);
+                b.extend_from_slice(s.as_bytes());
             }
             Value::Bytes(s) => {
                 b.push(11);
@@ -1556,16 +2241,26 @@ pub fn put_row(b: &mut Vec<u8>, r: &[Value]) {
                 put_u32(b, *z as u32);
             }
             Value::Blob(x) => {
-                b.push(17);
+                let at = blob(x)?;
+                b.push(if at.is_some() { 18 } else { 17 });
                 put_u32(b, x.sub as u16 as u32);
                 b.push(x.cs);
-                put_bytes(b, &x.data);
+                match at {
+                    Some(id) => {
+                        put_u64(b, x.len() as u64);
+                        put_u64(b, id);
+                    }
+                    None => put_bytes(b, &x.data()?),
+                }
             }
         }
     }
+    Ok(())
 }
 
-struct Rd<'a>(&'a [u8]);
+pub struct Rd<'a>(pub &'a [u8]);
+/// Localiza um blob guardado à parte: número, tamanho, subtipo e charset.
+pub type FindBlob<'a> = &'a mut dyn FnMut(u64, usize, i16, u8) -> Option<Arc<Blob>>;
 impl<'a> Rd<'a> {
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         if n > self.0.len() {
@@ -1575,13 +2270,13 @@ impl<'a> Rd<'a> {
         self.0 = b;
         Some(a)
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub fn u8(&mut self) -> Option<u8> {
         Some(self.take(1)?[0])
     }
-    fn u32(&mut self) -> Option<u32> {
+    pub fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
-    fn u64(&mut self) -> Option<u64> {
+    pub fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
     fn i128(&mut self) -> Option<i128> {
@@ -1591,7 +2286,21 @@ impl<'a> Rd<'a> {
         let n = self.u32()? as usize;
         self.take(n)
     }
+    fn var(&mut self) -> Option<u64> {
+        let (mut v, mut n) = (0u64, 0);
+        loop {
+            let b = self.u8()?;
+            v |= ((b & 0x7F) as u64).checked_shl(n)?;
+            if b < 0x80 {
+                return Some(v);
+            }
+            n += 7;
+        }
+    }
     fn row(&mut self) -> Option<Row> {
+        self.row_with(&mut |_, _, _, _| None)
+    }
+    pub fn row_with(&mut self, blob: FindBlob) -> Option<Row> {
         use crate::decimal::Dec;
         let n = self.u32()?;
         let mut v = Vec::with_capacity(n.min(4096) as usize);
@@ -1622,6 +2331,21 @@ impl<'a> Rd<'a> {
                     let sub = self.u32()? as u16 as i16;
                     let cs = self.u8()?;
                     Value::Blob(Blob::make(sub, cs, self.bytes()?.to_vec()))
+                }
+                18 => {
+                    let sub = self.u32()? as u16 as i16;
+                    let cs = self.u8()?;
+                    let len = self.u64()? as usize;
+                    Value::Blob(blob(self.u64()?, len, sub, cs)?)
+                }
+                x @ (19 | 20) => {
+                    let s = if x == 19 { 0 } else { self.u8()? as i8 };
+                    let z = self.var()?;
+                    Value::Int(((z >> 1) as i64 ^ -((z & 1) as i64)) as i128, s)
+                }
+                21 => {
+                    let n = self.var()? as usize;
+                    str_val(std::str::from_utf8(self.take(n)?).ok()?)
                 }
                 _ => return None,
             });
@@ -1662,7 +2386,7 @@ mod tests {
     }
     fn all(db: &Arc<Db>, t: &Table, tx: &Tx) -> Vec<(u64, Row)> {
         let mut v = vec![];
-        t.scan(db, tx.snap(&tx.snapshot()), 0, u64::MAX, usize::MAX, &mut v);
+        t.scan(db, tx.snap(&tx.snapshot()), 0, u64::MAX, usize::MAX, &mut v).unwrap();
         v
     }
 
@@ -1674,7 +2398,7 @@ mod tests {
         a.log(&t, n);
         let b = db.begin(1, RW);
         assert!(all(&db, &t, &b).is_empty());
-        assert!(matches!(t.insert(&db, b.id, row(1, "dup")), Err(Conflict::Wait(x)) if x == a.id));
+        assert!(matches!(t.insert(&db, b.id, row(1, "dup")), Err(Conflict::Busy(x, ..)) if x == a.id));
         a.commit().unwrap();
         assert!(all(&db, &t, &b).is_empty(), "snapshot não vê commit posterior");
         assert!(matches!(t.insert(&db, b.id, row(1, "dup")), Err(Conflict::Duplicate(7, _))));
@@ -1722,6 +2446,150 @@ mod tests {
         }
         let db = Db::open(&p, false, |_, _| Ok(key0())).unwrap();
         db.drop_files().unwrap();
+    }
+
+    /// Operações sorteadas, com checkpoints, visões antigas e reaberturas, conferidas contra um modelo.
+    #[test]
+    fn disk_and_memory_agree_with_a_model() {
+        let key = || -> KeyFn {
+            Arc::new(|r: &[Value]| {
+                let mut k = vec![];
+                push_key(&mut k, &r[2], KeyClass::Int(0));
+                Ok(Some(k))
+            })
+        };
+        let make = |_: &Catalog, i: &Index| Ok(if i.id == 7 { key0() } else { key() });
+        let (mut db, mut t, p) = setup("model");
+        let tx = db.begin(1, RW);
+        tx.alter(|c| {
+            c.indexes.insert("J".into(), Arc::new(Index { id: 8, name: "J".into(), table: "T".into(), cols: vec![], expr: None, cond: None, unique: false, desc: false, active: true, comment: None }));
+            Ok(())
+        })
+        .unwrap();
+        assert!(t.add_index(&db, tx.id, 8, false, key()).is_ok());
+        tx.commit().unwrap();
+        drop(tx);
+        let mut seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(12345u64);
+        let mut rnd = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let mut model: BTreeMap<u64, Row> = BTreeMap::new();
+        let mut olds: Vec<(Tx, BTreeMap<u64, Row>)> = vec![];
+        let mut serial = 0;
+        let check = |db: &Arc<Db>, t: &Table, tx: &Tx, m: &BTreeMap<u64, Row>| {
+            let want: Vec<(u64, Row)> = m.iter().map(|(n, r)| (*n, r.clone())).collect();
+            let s = tx.snap(&tx.snapshot());
+            let (mut got, mut from) = (vec![], Some(0));
+            while let Some(f) = from {
+                from = t.scan(db, s, f, u64::MAX, got.len() + 13, &mut got).unwrap();
+            }
+            assert!(got == want, "varredura: {} contra {}", got.len(), want.len());
+            for rev in [false, true] {
+                let mut want: Vec<(i64, u64)> = m.iter().map(|(n, r)| (r[2].to_i64().unwrap(), *n)).collect();
+                want.sort();
+                if rev {
+                    want.reverse();
+                }
+                let (mut got, mut after) = (vec![], None);
+                loop {
+                    after = t.index_scan(db, s, 8, &Range::default(), after.as_ref(), rev, 17, &mut got).unwrap();
+                    if after.is_none() {
+                        break;
+                    }
+                }
+                let got: Vec<(i64, u64)> = got.iter().map(|(n, r)| (r[2].to_i64().unwrap(), *n)).collect();
+                assert!(got == want, "índice: {} contra {}", got.len(), want.len());
+            }
+        };
+        for round in 0..400 {
+            let x = db.begin(1, RW);
+            let s = x.snap(&x.snapshot());
+            let mut m = model.clone();
+            for _ in 0..rnd(12) {
+                let pick = if m.is_empty() { None } else { m.keys().nth(rnd(m.len() as u64) as usize).copied() };
+                let fresh = |serial: i64, k: u64, size: usize| -> Row { vec![int(serial), Value::Blob(Blob::make(0, 0, vec![serial as u8; size])), int(k as i64)].into() };
+                match (rnd(4), pick) {
+                    (0, Some(n)) => {
+                        assert!(t.write(&db, s, n, None).is_ok());
+                        m.remove(&n);
+                        x.log(&t, n);
+                    }
+                    (1, Some(n)) => {
+                        // Mantém o blob e muda a chave do segundo índice.
+                        let cur = t.get(&db, s, n).unwrap().unwrap();
+                        let r: Row = vec![cur[0].clone(), cur[1].clone(), int(rnd(50) as i64)].into();
+                        assert!(t.write(&db, s, n, Some(r.clone())).is_ok());
+                        // O modelo guarda cópias, que sobrevivem ao fechamento do arquivo.
+                        let Value::Blob(b) = &r[1] else { panic!() };
+                        m.insert(n, vec![r[0].clone(), Value::Blob(Blob::make(0, 0, b.data().unwrap().into_owned())), r[2].clone()].into());
+                        x.log(&t, n);
+                    }
+                    (2, Some(n)) => {
+                        assert!(matches!(t.insert(&db, x.id, m[&n].clone()), Err(Conflict::Duplicate(7, _))));
+                    }
+                    _ => {
+                        serial += 1;
+                        let r = fresh(serial, rnd(50), if rnd(3) == 0 { 5000 } else { 10 });
+                        let n = t.insert(&db, x.id, r.clone()).ok().unwrap();
+                        m.insert(n, r);
+                        x.log(&t, n);
+                    }
+                }
+            }
+            check(&db, &t, &x, &m);
+            if rnd(4) == 0 {
+                x.rollback();
+            } else {
+                x.commit().unwrap();
+                model = m;
+            }
+            match rnd(12) {
+                0 | 1 => db.checkpoint().unwrap(),
+                2 => olds.push((db.begin(1, RW), model.clone())),
+                3 if !olds.is_empty() => {
+                    let (x, m) = olds.remove(0);
+                    check(&db, &t, &x, &m);
+                }
+                4 => {
+                    let x = db.begin(1, RW);
+                    assert!(t.add_index(&db, x.id, 8, false, key()).is_ok());
+                }
+                5 if round % 2 == 0 => {
+                    // Fecha sem checkpoint, como em uma queda.
+                    olds.clear();
+                    drop(x);
+                    db.shutdown();
+                    db = Db::open(&p, false, make).unwrap();
+                    t = db.table(db.catalog().relations["T"].id).unwrap();
+                }
+                _ => {}
+            }
+            let x = db.begin(1, RW);
+            check(&db, &t, &x, &model);
+            // Exclusões ainda visíveis a alguém contam até serem coletadas.
+            assert!(t.read().len() >= model.len());
+        }
+        db.checkpoint().unwrap();
+        olds.clear();
+        db.checkpoint().unwrap();
+        db.checkpoint().unwrap();
+        assert!(t.read().rows.is_empty() && t.read().indexes.iter().all(|i| i.map.is_empty()));
+        assert_eq!(t.read().len(), model.len());
+        // Cada blob guardado pertence a exatamente um registro.
+        let big = model.values().filter(|r| matches!(&r[1], Value::Blob(b) if b.len() > 1024)).count() as u64;
+        let id = t.id;
+        let blobs = db.base.as_ref().unwrap().reader().unwrap().open_table(blocks_def(&format!("o{id}"))).unwrap().len().unwrap();
+        let dead = lock(&db.state).dead.len() as u64;
+        assert!(blobs >= big && blobs <= big + dead, "{blobs} blobs, {big} em uso, {dead} a apagar");
+        let b = suffixed(&p, ".copia");
+        db.backup(&b).unwrap();
+        db.drop_files().unwrap();
+        let c = Db::open(&b, false, make).unwrap();
+        let t = c.table(id).unwrap();
+        let x = c.begin(1, RW);
+        check(&c, &t, &x, &model);
+        c.drop_files().unwrap();
     }
 
     #[test]

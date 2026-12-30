@@ -261,9 +261,10 @@ impl Compiler<'_> {
             }
         }
         if !matches!(access, Access::DbKey(_)) {
+            let fetch = self.att.fetch_cost(rel);
             for ix in self.cat.clone().table_indexes(&rel.name).filter(|i| i.active) {
                 if let Some((a, r)) = self.match_index(ix, rel, l.slot, &conds, n)? {
-                    let c = 1.0 + r;
+                    let c = 1.0 + r * fetch;
                     if matches!(access, Access::Full) || c < cost {
                         (access, cost) = (a, c);
                         rows = r.min(rows.max(1.0)).max(if r < 1.0 { r } else { 1.0 });

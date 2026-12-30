@@ -9,7 +9,7 @@ exe, port = sys.argv[1], int(os.environ.get('PORTA', 3066))
 data = tempfile.mkdtemp(prefix='rsql-crash-')
 env = dict(os.environ, RSQL_PASSWORD='masterkey')
 def start():
-    p = subprocess.Popen([exe, '--data', data, '--port', str(port)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen([exe, '--data', data, '--port', str(port)] + os.environ.get('ARGS', '').split(), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(100):
         try:
             conn().close(); return p
@@ -39,9 +39,9 @@ def work(w):
                 sent[w] = n
                 c.commit(); acked[w] = n
             except fb.OperationalError as e:
-                sent[w] = acked[w]
-                if 'deadlock' in str(e) or 'conflict' in str(e): c.rollback()
-                else: raise
+                # Se a conexão caiu no commit, não há como saber se ele valeu: `sent` fica.
+                if 'deadlock' not in str(e) and 'conflict' not in str(e): raise
+                sent[w] = acked[w]; c.rollback()
     except Exception: pass
 try:
     for rodada in range(int(os.environ.get('RODADAS', 6))):

@@ -16,6 +16,7 @@ use crate::store::*;
 use crate::sys;
 use crate::value::*;
 use std::cell::{Cell, RefCell};
+use crate::disk::{Sorted, Sorter, Stash};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering as AO};
@@ -298,6 +299,12 @@ impl Att {
             _ => 100,
         }
     }
+    pub fn fetch_cost(&self, rel: &Relation) -> f64 {
+        match rel.kind {
+            RelKind::Table => self.db.table(rel.id).map_or(1.0, |t| t.fetch_cost()),
+            _ => 1.0,
+        }
+    }
     pub fn index_distinct(&self, rel: &Relation, id: u32) -> u64 {
         match rel.kind {
             RelKind::Table => self.db.table(rel.id).map_or(0, |t| t.index_stats(id).1),
@@ -442,7 +449,7 @@ impl Att {
             },
             Expr::DbKey(s) => f.slots[*s].as_ref().map_or(Null, |r| funcs::dbkey(r.rel, r.recno)),
             Expr::RecVersion(s) => match &f.slots[*s] {
-                Some(r) => self.db.table(r.rel).and_then(|t| t.version(r.recno)).map_or(int(0), |v| int(v)),
+                Some(r) => self.db.table(r.rel).map_or(int(0), |t| int(t.version(r.recno))),
                 None => Null,
             },
             Expr::Guard(s, a) => {
@@ -726,8 +733,8 @@ impl Att {
                 str_val(s)
             }
             (Value::Blob(a), Value::Blob(b)) => {
-                let mut v = a.data.clone();
-                v.extend_from_slice(&b.data);
+                let mut v = a.data()?.into_owned();
+                v.extend_from_slice(&b.data()?);
                 Value::Blob(Blob::make(a.sub, a.cs, v))
             }
             _ => {
@@ -743,7 +750,7 @@ impl Att {
         let s = self.sess();
         let raw = |v: &Value| match v {
             Value::Bytes(b) => b.iter().map(|&b| b as char).collect(),
-            Value::Blob(b) if b.sub != 1 => b.data.iter().map(|&b| b as char).collect(),
+            Value::Blob(b) if b.sub != 1 => b.data_noted().iter().map(|&b| b as char).collect(),
             v => v.to_text(&s),
         };
         let (a, b): (String, String) = (raw(x), raw(y));
@@ -996,10 +1003,14 @@ enum St {
     Scan(Box<ScanSt>),
     Rows(Vec<Rec>, usize),
     Saved(Vec<Saved>, usize),
+    /// Ordenados, com os blobs que os arquivos temporários citam.
+    Sorted(Sorted<Saved>, Vec<Arc<Blob>>),
+    /// Distintos que não couberam na memória: iguais vêm juntos.
+    Unique(Sorted<Saved>, Vec<Arc<Blob>>, Option<Vec<u8>>),
     Proc(Box<ProcRun>),
     Join { left: bool, matched: bool },
     Full { right: Vec<(Saved, bool)>, pos: usize, left: bool, matched: bool, tail: bool },
-    Hash { map: HashMap<Vec<u8>, Vec<u32>>, rows: Vec<Saved>, hits: Vec<u32>, pos: usize, left: bool, matched: bool },
+    Hash { map: Chains, rows: Stash<Saved>, blobs: Vec<Arc<Blob>>, hit: u32, left: bool, matched: bool },
     Concat(usize),
     Limit(i64, i64),
     Rec(Vec<Level>),
@@ -1010,6 +1021,51 @@ pub struct Cur {
     pub plan: Arc<Plan>,
     st: St,
     kids: Vec<Cur>,
+}
+
+const NIL: u32 = u32::MAX;
+/// Tabela de junção: linhas com o mesmo hash encadeadas na ordem de chegada. Chaves
+/// diferentes podem cair na mesma cadeia, porque a condição da junção é sempre refeita.
+#[derive(Default)]
+struct Chains {
+    ends: HashMap<u64, (u32, u32), std::hash::BuildHasherDefault<Direct>>,
+    next: Vec<u32>,
+    seed: std::hash::RandomState,
+}
+impl Chains {
+    fn hash(&self, k: &[u8]) -> u64 {
+        std::hash::BuildHasher::hash_one(&self.seed, k)
+    }
+    /// Acrescenta a próxima linha.
+    fn push(&mut self, k: &[u8]) -> Res<()> {
+        let n = self.next.len() as u32;
+        if n == NIL {
+            return Err(gds("random").s("hash join too large"));
+        }
+        let h = self.hash(k);
+        self.next.push(NIL);
+        let e = self.ends.entry(h).or_insert((n, n));
+        if e.1 != n {
+            self.next[e.1 as usize] = n;
+            e.1 = n;
+        }
+        Ok(())
+    }
+    fn first(&self, k: &[u8]) -> u32 {
+        self.ends.get(&self.hash(k)).map_or(NIL, |e| e.0)
+    }
+}
+/// O hash já vem pronto.
+#[derive(Default)]
+struct Direct(u64);
+impl std::hash::Hasher for Direct {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {}
+    fn write_u64(&mut self, v: u64) {
+        self.0 = v;
+    }
 }
 
 const MAX_RECURSION: usize = 1024;
@@ -1058,17 +1114,17 @@ impl Cur {
                 St::Full { right, pos: 0, left: false, matched: false, tail: false }
             }
             Plan::Hash { rk, colls, slots, .. } => {
-                let mut map: HashMap<Vec<u8>, Vec<u32>> = HashMap::new();
-                let mut rows = vec![];
+                let mut map = Chains::default();
+                let (mut rows, mut blobs) = (Stash::new(&a.db.work_dir()), vec![]);
                 self.kids[1].open(a, f)?;
                 while self.kids[1].next(a, f)? {
                     if let Some(k) = hash_key(a, f, rk, colls)? {
-                        map.entry(k).or_default().push(rows.len() as u32);
-                        rows.push(f.save(slots));
+                        map.push(&k)?;
+                        rows.push(&mut blobs, f.save(slots))?;
                     }
                 }
                 self.kids[0].open(a, f)?;
-                St::Hash { map, rows, hits: vec![], pos: 0, left: false, matched: false }
+                St::Hash { map, rows, blobs, hit: NIL, left: false, matched: false }
             }
             Plan::Agg { keys, aggs, grouped, .. } => {
                 let c = &mut self.kids[0];
@@ -1115,6 +1171,8 @@ impl Cur {
             }
             Plan::Distinct { slot, classes, .. } => {
                 let mut m: BTreeMap<Vec<u8>, Rec> = BTreeMap::new();
+                let (mut bytes, mut blobs) = (0, vec![]);
+                let mut spill: Option<Sorter<Saved>> = None;
                 self.kids[0].open(a, f)?;
                 while self.kids[0].next(a, f)? {
                     let Some(r) = f.slots[*slot].clone() else { continue };
@@ -1122,7 +1180,24 @@ impl Cur {
                     for (v, c) in r.row.iter().zip(classes) {
                         push_key(&mut k, v, *c);
                     }
-                    m.entry(k).or_insert(r);
+                    if let std::collections::btree_map::Entry::Vacant(e) = m.entry(k) {
+                        bytes += e.key().len() + crate::disk::row_size(&r.row) + 64;
+                        e.insert(r);
+                    }
+                    if bytes > crate::disk::work_mem() {
+                        let s = spill.get_or_insert_with(|| Sorter::new(&a.db.work_dir()));
+                        for (k, r) in std::mem::take(&mut m) {
+                            s.push(&mut blobs, k, vec![Some(r)])?;
+                        }
+                        bytes = 0;
+                    }
+                }
+                if let Some(mut s) = spill {
+                    for (k, r) in m {
+                        s.push(&mut blobs, k, vec![Some(r)])?;
+                    }
+                    self.st = St::Unique(s.finish(&mut blobs)?, blobs, None);
+                    return Ok(());
                 }
                 St::Rows(m.into_values().collect(), 0)
             }
@@ -1133,13 +1208,12 @@ impl Cur {
                 St::Concat(0)
             }
             Plan::Sort { keys, slots, .. } => {
-                let mut rows: Vec<(Vec<u8>, Saved)> = vec![];
+                let (mut rows, mut blobs) = (Sorter::new(&a.db.work_dir()), vec![]);
                 self.kids[0].open(a, f)?;
                 while self.kids[0].next(a, f)? {
-                    rows.push((sort_bytes(a, f, keys)?, f.save(slots)));
+                    rows.push(&mut blobs, sort_bytes(a, f, keys)?, f.save(slots))?;
                 }
-                rows.sort_by(|x, y| x.0.cmp(&y.0));
-                St::Saved(rows.into_iter().map(|r| r.1).collect(), 0)
+                St::Sorted(rows.finish(&mut blobs)?, blobs)
             }
             Plan::Limit { skip, first, to, .. } => {
                 let mut num = |e: &Option<Expr>, err: &str| -> Res<Option<i64>> {
@@ -1192,6 +1266,17 @@ impl Cur {
                 Ok(true)
             }
             Plan::Sys { slot, .. } | Plan::Agg { slot, .. } | Plan::Distinct { slot, .. } => {
+                if let St::Unique(v, blobs, last) = st {
+                    while let Some((k, mut r)) = v.next(blobs)? {
+                        if last.as_ref() != Some(&k) {
+                            *last = Some(k);
+                            f.slots[*slot] = r.pop().flatten();
+                            return Ok(true);
+                        }
+                    }
+                    f.slots[*slot] = None;
+                    return Ok(false);
+                }
                 let St::Rows(v, i) = st else { return Ok(false) };
                 let r = v.get(*i).cloned();
                 *i += 1;
@@ -1308,18 +1393,18 @@ impl Cur {
                 }
             }
             Plan::Hash { lk, colls, slots, on, outer, .. } => {
-                let St::Hash { map, rows, hits, pos, left, matched } = st else { return Ok(false) };
+                let St::Hash { map, rows, blobs, hit, left, matched } = st else { return Ok(false) };
                 loop {
                     if !*left {
                         if !kids[0].next(a, f)? {
                             return Ok(false);
                         }
-                        *hits = hash_key(a, f, lk, colls)?.and_then(|k| map.get(&k).cloned()).unwrap_or_default();
-                        (*pos, *left, *matched) = (0, true, false);
+                        *hit = hash_key(a, f, lk, colls)?.map_or(NIL, |k| map.first(&k));
+                        (*left, *matched) = (true, false);
                     }
-                    'probe: while *pos < hits.len() {
-                        f.load(slots, &rows[hits[*pos] as usize]);
-                        *pos += 1;
+                    'probe: while *hit != NIL {
+                        f.load(slots, &rows.get(blobs, *hit as usize)?);
+                        *hit = map.next[*hit as usize];
                         for c in on {
                             if !a.test(c, f)? {
                                 continue 'probe;
@@ -1344,9 +1429,8 @@ impl Cur {
                 Ok(true)
             }
             Plan::Sort { slots, .. } => {
-                let St::Saved(v, i) = st else { return Ok(false) };
-                let Some(r) = v.get_mut(*i).map(std::mem::take) else { return Ok(false) };
-                *i += 1;
+                let St::Sorted(v, blobs) = st else { return Ok(false) };
+                let Some((_, r)) = v.next(blobs)? else { return Ok(false) };
                 f.load(slots, &r);
                 Ok(true)
             }
@@ -1442,7 +1526,7 @@ pub fn lock_record(a: &Att, c: &Ctx, rel: &Relation, recno: u64, skip: bool) -> 
     let t = a.table(rel, &c.tx)?;
     let mut fresh = false;
     let r = a.write(c, &t, || {
-        let own = t.version(recno) == Some(c.tx.id);
+        let own = t.version(recno) == c.tx.id;
         match t.lock_row(&a.db, c.snap(), recno) {
             Err(Conflict::Wait(_)) if skip => Err(Conflict::Gone),
             Ok(()) => {
@@ -1470,7 +1554,7 @@ fn open_scan(a: &Att, f: &mut Frame, rel: &Relation, access: &Access) -> Res<Sca
             if !v.is_null() {
                 if let Some((r, n)) = funcs::split_dbkey(&v.bytes(&a.sess())) {
                     if r == rel.id {
-                        s.buf.extend(s.table.get(&a.db, s.snap, n).map(|r| (n, r)));
+                        s.buf.extend(s.table.get(&a.db, s.snap, n)?.map(|r| (n, r)));
                     }
                 }
             }
@@ -1548,7 +1632,7 @@ impl ScanSt {
         while self.buf.is_empty() {
             if let Some(ix) = self.index {
                 let Some(r) = self.ranges.last() else { return Ok(false) };
-                self.after = self.table.index_scan(&a.db, self.snap, ix, r, self.after.as_ref(), self.rev, self.batch, &mut self.buf);
+                self.after = self.table.index_scan(&a.db, self.snap, ix, r, self.after.as_ref(), self.rev, self.batch, &mut self.buf)?;
                 if self.after.is_none() {
                     self.ranges.pop();
                 }
@@ -1556,7 +1640,7 @@ impl ScanSt {
                 self.buf.retain(|r| r.0 < end);
             } else {
                 let Some(n) = self.next else { return Ok(false) };
-                self.next = self.table.scan(&a.db, self.snap, n, self.end, self.batch, &mut self.buf);
+                self.next = self.table.scan(&a.db, self.snap, n, self.end, self.batch, &mut self.buf)?;
             }
         }
         self.batch = (self.batch * 4).min(1024);
