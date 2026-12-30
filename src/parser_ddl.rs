@@ -458,6 +458,10 @@ impl Parser<'_> {
     fn create(&mut self, mode: Mode) -> Res<Ddl> {
         let mut gtt = GttKind::None;
         if self.is("GLOBAL") {
+            if self.is_at(1, "MAPPING") && mode != Mode::Recreate {
+                self.pos += 2;
+                return self.mapping(mode, true);
+            }
             self.expect("GLOBAL TEMPORARY")?;
             gtt = GttKind::DeleteRows;
         }
@@ -563,10 +567,7 @@ impl Parser<'_> {
             }
             "USER" => Ddl::User(mode, self.user()?),
             "COLLATION" => self.collation()?,
-            "MAPPING" | "GLOBAL" => {
-                self.skip_rest();
-                Ddl::Mapping
-            }
+            "MAPPING" => self.mapping(mode, false)?,
             "SHADOW" => return unsupported("CREATE SHADOW"),
             _ => {
                 self.pos -= 1;
@@ -1063,8 +1064,23 @@ impl Parser<'_> {
             "PACKAGE" => self.package(Mode::Alter)?,
             "ROLE" => {
                 let n = self.ident()?;
-                self.skip_rest();
-                Ddl::AlterRole(n)
+                let set = self.is("SET");
+                if (set || self.is("DROP")) && self.is_at(1, "AUTO") {
+                    self.pos += 1;
+                    self.expect("AUTO ADMIN MAPPING")?;
+                    if n != "RDB$ADMIN" {
+                        return Err(gds("alter_role"));
+                    }
+                    let name = crate::mapping::AUTO_ADMIN.to_string();
+                    if set {
+                        Ddl::Mapping { mode: Mode::CreateOrAlter, name, global: false, def: crate::mapping::Mapping::auto_admin() }
+                    } else {
+                        Ddl::Drop(ObjKind::Mapping, name)
+                    }
+                } else {
+                    self.skip_rest();
+                    Ddl::AlterRole(n)
+                }
             }
             "USER" => Ddl::User(Mode::Alter, self.user()?),
             "CURRENT" => {
@@ -1100,9 +1116,10 @@ impl Parser<'_> {
                 }
                 Ddl::AlterDatabase(ops)
             }
-            "MAPPING" | "GLOBAL" => {
-                self.skip_rest();
-                Ddl::Mapping
+            "MAPPING" => self.mapping(Mode::Alter, false)?,
+            "GLOBAL" => {
+                self.expect("MAPPING")?;
+                self.mapping(Mode::Alter, true)?
             }
             _ => {
                 self.pos -= 1;
@@ -1212,13 +1229,68 @@ impl Parser<'_> {
         self.pos += 1;
         Some(k)
     }
+    /// Tipo da origem: USER, GROUP e ROLE são palavras reservadas, mas qualquer nome serve.
+    fn map_type(&mut self) -> Res<String> {
+        for w in ["USER", "GROUP", "ROLE"] {
+            if self.eat(w) {
+                return Ok(w.into());
+            }
+        }
+        self.ident()
+    }
+    /// O que vem depois de `[GLOBAL] MAPPING`.
+    fn mapping(&mut self, mode: Mode, global: bool) -> Res<Ddl> {
+        if mode == Mode::Recreate {
+            self.pos -= 1;
+            return Err(self.unexpected());
+        }
+        let name = self.ident()?;
+        self.expect("USING")?;
+        let (mut using, mut plugin, mut db) = ('P', None, None);
+        if self.eat("PLUGIN") {
+            plugin = Some(self.ident()?);
+        } else if self.eat("ANY") {
+            self.expect("PLUGIN")?;
+            if self.eat("SERVERWIDE") {
+                using = 'S';
+            }
+        } else if self.eat("MAPPING") {
+            using = 'M';
+        } else {
+            self.expect("*")?;
+            using = '*';
+        }
+        if using != 'S' && self.eat("IN") {
+            db = Some(self.ident()?);
+        }
+        self.expect("FROM")?;
+        let (from_type, from) = if self.eat("ANY") {
+            (self.map_type()?, "*".to_string())
+        } else {
+            let t = self.map_type()?;
+            (t, if matches!(self.tok(), Tok::Str(..)) { self.string()? } else { self.ident()? })
+        };
+        self.expect("TO")?;
+        let to_role = self.eat("ROLE");
+        if !to_role {
+            self.expect("USER")?;
+        }
+        let to = if matches!(self.tok(), Tok::Id(..)) { Some(self.ident()?) } else { None };
+        Ok(Ddl::Mapping { mode, name, global, def: crate::mapping::Mapping { using, plugin, db, from_type, from, to_role, to, comment: None } })
+    }
     fn drop(&mut self) -> Res<Ddl> {
         if self.eat_all("PACKAGE BODY") {
             return Ok(Ddl::DropPackageBody(self.ident()?));
         }
-        if self.is("MAPPING") || self.is("GLOBAL") || self.is("SHADOW") {
-            self.skip_rest();
-            return Ok(Ddl::Mapping);
+        if self.eat("MAPPING") {
+            return Ok(Ddl::Drop(ObjKind::Mapping, self.ident()?));
+        }
+        if self.eat("GLOBAL") {
+            self.expect("MAPPING")?;
+            return Ok(Ddl::Drop(ObjKind::GlobalMapping, self.ident()?));
+        }
+        if self.is("SHADOW") {
+            return unsupported("DROP SHADOW");
         }
         if self.is("EXTERNAL") {
             return unsupported("DROP EXTERNAL FUNCTION");
@@ -1353,6 +1425,10 @@ impl Parser<'_> {
             sub = Some(self.ident()?);
         } else if self.eat_all("CHARACTER SET") {
             kind = ObjKind::CharSet;
+            name = self.ident()?;
+        } else if self.is("MAPPING") || self.is("GLOBAL") {
+            kind = if self.eat("GLOBAL") { ObjKind::GlobalMapping } else { ObjKind::Mapping };
+            self.expect("MAPPING")?;
             name = self.ident()?;
         } else {
             if (self.is("PROCEDURE") || self.is("FUNCTION")) && self.is_at(1, "PARAMETER") {

@@ -583,6 +583,8 @@ pub enum ObjKind {
     Filter,
     Database,
     PublicOrUser,
+    Mapping,
+    GlobalMapping,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -626,7 +628,7 @@ pub enum Ddl {
     Collation { name: String, charset: String, from: Option<String>, pad: Option<bool>, ci: bool, ai: bool },
     AlterDatabase(Vec<DbOp>),
     CharSetDefault(String, String),
-    Mapping,
+    Mapping { mode: Mode, name: String, global: bool, def: crate::mapping::Mapping },
 }
 
 #[derive(Clone, Debug, PartialEq)]

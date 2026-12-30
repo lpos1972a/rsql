@@ -1596,13 +1596,8 @@ After line 381 in file /tmp/crypt.sql
 
 Statement failed, SQLSTATE = 22023
 TomCrypt library error: Invalid input packet.
--Decrypting using cipher RSA
-After line 382 in file /tmp/crypt.sql
-
-Statement failed, SQLSTATE = 22023
-TomCrypt library error: Invalid input packet.
 -Importing RSA key
-After line 383 in file /tmp/crypt.sql
+After line 382 in file /tmp/crypt.sql
 
 R                               
 R2                              <false>

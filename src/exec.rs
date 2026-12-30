@@ -104,6 +104,13 @@ pub struct Att {
     pub db: Arc<Db>,
     pub id: u64,
     pub user: String,
+    /// Usuário autenticado, antes dos mapeamentos.
+    pub login: String,
+    /// Identidade no servidor: a da autenticação com os mapeamentos globais. Os do banco não a mudam.
+    pub server_user: String,
+    pub method: String,
+    /// Papel trazido por um mapeamento, o de SET TRUSTED ROLE.
+    pub trusted_role: Option<String>,
     pub role: RefCell<String>,
     /// Papel informado na conexão.
     pub login_role: String,
@@ -151,7 +158,7 @@ impl Att {
         let now = dt::now_utc();
         let cat = db.catalog();
         Att {
-            db, id, user: user.into(), role: RefCell::new("NONE".into()), login_role: role.into(), admin: Cell::new(false), cs: Cell::new(cs),
+            db, id, user: user.into(), login: user.into(), server_user: user.into(), method: "Srp256".into(), trusted_role: None, role: RefCell::new("NONE".into()), login_role: role.into(), admin: Cell::new(false), cs: Cell::new(cs),
             tz: Cell::new(dt::system_zone()), orig_tz: dt::system_zone(), now: Cell::new(now), started: now, cat: RefCell::new(cat),
             ctx_session: RefCell::default(), ctx_tx: RefCell::default(), gtt: RefCell::default(), cur_tx: Cell::new(0),
             cancel: Arc::new(AtomicBool::new(false)), deadline: Cell::new(None), own_timeout: Cell::new(false), stmt_timeout: Cell::new(0), idle_timeout: Cell::new(0),
@@ -200,6 +207,10 @@ impl Att {
 
     pub fn is_admin(&self) -> bool {
         self.admin.get()
+    }
+    /// Pode mexer no que é do servidor inteiro, como os usuários. Um mapeamento do banco não dá esse poder.
+    pub fn is_server_admin(&self) -> bool {
+        self.is_admin() && self.sec.is_admin(&self.server_user)
     }
     /// Papéis em vigor: o corrente e os concedidos a ele.
     pub fn active_roles(&self, cat: &Catalog) -> Vec<String> {

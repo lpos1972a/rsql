@@ -278,6 +278,8 @@ pub struct Catalog {
     pub packages: BTreeMap<String, Arc<Package>>,
     pub triggers: BTreeMap<String, Arc<Trigger>>,
     pub roles: BTreeMap<String, Role>,
+    #[serde(default)]
+    pub mappings: crate::mapping::Mappings,
     pub collations: BTreeMap<String, Collation>,
     pub grants: Vec<Grant>,
     pub default_colls: BTreeMap<u8, String>,

@@ -2,6 +2,7 @@
 
 use crate::ast::{Mode, UserDef};
 use crate::error::*;
+use crate::mapping::{Mapped, Mappings};
 use crate::srp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,6 +27,9 @@ pub struct User {
 pub struct Security {
     path: Option<PathBuf>,
     users: Mutex<BTreeMap<String, User>>,
+    mappings: Mutex<Mappings>,
+    /// Ignora todos os mapeamentos, para recuperar o acesso a um servidor.
+    pub no_mapping: bool,
     /// Falhas de login recentes por usuário, para frear força bruta.
     failures: Mutex<BTreeMap<String, u32>>,
 }
@@ -35,34 +39,71 @@ fn hash(u: &mut User, password: &str) {
     u.verifier = srp::verifier(&u.name, password, &u.salt);
 }
 
+fn load<T: Default + serde::de::DeserializeOwned>(path: &Path) -> std::io::Result<T> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(serde_json::from_slice(&b)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
+    }
+}
+/// Troca o arquivo inteiro de uma vez, legível só pelo dono.
+fn store<T: Serialize>(p: &Path, v: &T) -> Res<()> {
+    use std::io::Write;
+    let b = serde_json::to_vec_pretty(v).map_err(|e| gds("random").s(e.to_string()))?;
+    let tmp = p.with_extension("tmp");
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&tmp)?;
+    f.write_all(&b)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, p)?;
+    Ok(())
+}
+
 impl Security {
     pub fn open(path: &Path) -> std::io::Result<Security> {
-        let users = match std::fs::read(path) {
-            Ok(b) => serde_json::from_slice(&b)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(e) => return Err(e),
-        };
-        Ok(Security { path: Some(path.into()), users: Mutex::new(users), failures: Mutex::default() })
+        let mappings = load(&path.with_file_name("mappings.json"))?;
+        Ok(Security { path: Some(path.into()), users: Mutex::new(load(path)?), mappings: Mutex::new(mappings), ..Default::default() })
+    }
+    /// Os mapeamentos globais.
+    pub fn mappings(&self) -> Mappings {
+        self.mappings.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn change_mappings(&self, f: impl FnOnce(&mut Mappings) -> Res<()>) -> Res<()> {
+        let mut m = self.mappings.lock().unwrap_or_else(|e| e.into_inner());
+        let mut n = m.clone();
+        f(&mut n)?;
+        if let Some(p) = &self.path {
+            store(&p.with_file_name("mappings.json"), &n)?;
+        }
+        *m = n;
+        Ok(())
+    }
+    /// O que os mapeamentos dizem de um usuário autenticado aqui.
+    pub fn resolve(&self, maps: &Mappings, method: &str, user: &str) -> Res<Mapped> {
+        if self.no_mapping {
+            return Ok(Mapped::default());
+        }
+        // `IN` cita o banco de segurança pelo apelido, pelo caminho ou pelo nome que tem no Firebird.
+        crate::mapping::resolve(maps, method, user, &|d| {
+            d.eq_ignore_ascii_case("security.db") || d.to_ascii_lowercase().ends_with("security5.fdb") || self.path.as_ref().is_some_and(|p| Path::new(d) == p)
+        })
+    }
+    /// Identidade no servidor, só com os mapeamentos globais.
+    pub fn server_user(&self, method: &str, user: &str) -> Res<String> {
+        Ok(self.resolve(&self.mappings(), method, user)?.user.unwrap_or_else(|| user.into()))
+    }
+    pub fn is_admin(&self, user: &str) -> bool {
+        user == "SYSDBA" || self.get(user).is_some_and(|u| u.admin)
     }
     fn lock(&self) -> MutexGuard<'_, BTreeMap<String, User>> {
         self.users.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn save(&self, m: &BTreeMap<String, User>) -> Res<()> {
-        let Some(p) = &self.path else { return Ok(()) };
-        let b = serde_json::to_vec_pretty(m).map_err(|e| gds("random").s(e.to_string()))?;
-        let tmp = p.with_extension("tmp");
-        {
-            use std::io::Write;
-            let mut o = std::fs::OpenOptions::new();
-            o.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-            let mut f = o.open(&tmp)?;
-            f.write_all(&b)?;
-            f.sync_all()?;
-        }
-        std::fs::rename(&tmp, p)?;
-        Ok(())
+        self.path.as_ref().map_or(Ok(()), |p| store(p, m))
     }
     fn change(&self, f: impl FnOnce(&mut BTreeMap<String, User>) -> Res<()>) -> Res<()> {
         let mut m = self.lock();

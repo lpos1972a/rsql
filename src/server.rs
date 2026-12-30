@@ -4,6 +4,7 @@ use crate::ast::{Isolation, Session, Stmt, TxOpts};
 use crate::charset;
 use crate::datetime as dt;
 use crate::error::*;
+use crate::mapping::Mapped;
 use crate::exec::{make_key, Att, Client};
 use crate::plan::OutCol;
 use crate::sec::Security;
@@ -103,7 +104,7 @@ impl Server {
                 break b;
             }
         };
-        let (me, login) = (self.clone(), Login { user: user.into(), proto: 16, client: from.clone() });
+        let (me, login) = (self.clone(), Login { user: user.into(), method: "Srp256".into(), proto: 16, client: from.clone() });
         self.conns.fetch_add(1, AO::Relaxed);
         let r = std::thread::Builder::new().name("external".into()).stack_size(STACK).spawn(move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> io::Result<()> {
@@ -340,6 +341,8 @@ fn put_response(o: &mut Out, handle: u32, id: u64, data: &[u8], e: Option<&Error
 
 struct Login {
     user: String,
+    /// Plugin de autenticação usado.
+    method: String,
     proto: u16,
     client: Client,
 }
@@ -509,7 +512,7 @@ fn authenticate(srv: &Server, r: &mut In, w: &mut Sender, ip: IpAddr) -> io::Res
         w.send(&mut o)?;
         return Ok(None);
     }
-    Ok(Some(Login { user, proto, client }))
+    Ok(Some(Login { user, method: plugin.unwrap_or("Srp256").into(), proto, client }))
 }
 
 // ---------------------------------------------------------------- conexão
@@ -1153,16 +1156,16 @@ impl Conn {
             Some(n) => charset::by_name(n.trim()).ok_or_else(|| gds("bad_dpb_content").gds("charset_not_found").s(&n))?,
             None => charset::NONE,
         };
+        let (sec, login) = (self.srv.sec.clone(), &self.login);
         let db = if create {
-            let u = self.srv.sec.get(&self.login.user);
-            if self.login.user != "SYSDBA" && !u.is_some_and(|u| u.admin) {
+            if !sec.is_admin(&sec.server_user(&login.method, &login.user)?) {
                 return Err(gds("no_priv").s("CREATE").s("DATABASE").s(path));
             }
             let dcs = match text(68).filter(|s| !s.is_empty()) {
                 Some(n) => charset::by_name(n.trim()).ok_or_else(|| gds("charset_not_found").s(&n))?,
                 None => charset::NONE,
             };
-            self.srv.create(path, dcs, &self.login.user, num(54).unwrap_or(0) != 0)?
+            self.srv.create(path, dcs, &sec.server_user(&login.method, &login.user)?, num(54).unwrap_or(0) != 0)?
         } else {
             self.srv.open(path)?
         };
@@ -1176,8 +1179,25 @@ impl Conn {
         if let Some(u) = text(83) {
             client.os_user = u;
         }
-        let mut a = Att::new(db.clone(), &self.login.user, &text(60).unwrap_or_default(), cs, client, self.srv.sec.clone());
+        // Os mapeamentos do banco vêm antes; os globais só decidem o que eles não decidiram.
+        let mapped = sec.resolve(&db.catalog().mappings, &login.method, &login.user).and_then(|m| match m {
+            Mapped { user: Some(_), role: Some(_) } => Ok(m),
+            m => Ok(m.or(sec.resolve(&sec.mappings(), &login.method, &login.user)?)),
+        });
+        let mapped = match mapped {
+            Ok(m) => m,
+            Err(e) => {
+                self.srv.release(&db);
+                return Err(e);
+            }
+        };
+        let mut a = Att::new(db.clone(), mapped.user.as_deref().unwrap_or(&login.user), &text(60).unwrap_or_default(), cs, client, self.srv.sec.clone());
         *a.server.borrow_mut() = Arc::downgrade(&self.srv);
+        a.method = if mapped.user.is_some() { format!("Mapped from {}", login.method) } else { login.method.clone() };
+        a.trusted_role = mapped.role;
+        a.login = login.user.clone();
+        // Se os globais não chegam a um resultado, a conexão não tem poder algum sobre o servidor.
+        a.server_user = sec.server_user(&login.method, &login.user).unwrap_or_default();
         if num(72).unwrap_or(0) != 0 {
             a.no_triggers.set(true);
         }
@@ -1195,7 +1215,7 @@ impl Conn {
                 }
             }
             lock(&db.atts).insert(a.id, MonAtt {
-                user: a.user.clone(), role: String::new(), client: a.client.clone(), cs, started: a.started, cancel: a.cancel.clone(), stmts: Default::default(),
+                user: a.user.clone(), method: a.method.clone(), role: String::new(), client: a.client.clone(), cs, started: a.started, cancel: a.cancel.clone(), stmts: Default::default(),
             });
             a.login()?;
             a.connection_triggers(true)
@@ -2225,7 +2245,8 @@ impl Conn {
         let text = |t: u8| m.get(&t).map(|v| lossy(v));
         let num = |t: u8| m.get(&t).map_or(0, |v| v.iter().rev().fold(0u32, |a, x| a << 8 | *x as u32));
         let need_admin = || {
-            let ok = self.login.user == "SYSDBA" || self.srv.sec.get(&self.login.user).is_some_and(|u| u.admin);
+            let sec = &self.srv.sec;
+            let ok = sec.is_admin(&sec.server_user(&self.login.method, &self.login.user)?);
             if ok { Ok(()) } else { Err(gds("adm_task_denied")) }
         };
         self.svc.clear();

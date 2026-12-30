@@ -55,6 +55,8 @@ fn describe(d: &Ddl) -> (String, &'static str, String, &'static str) {
         Ddl::Role(n) => x("CREATE ROLE", "ROLE", n, "dsql_create_role_failed"),
         Ddl::AlterRole(n) => x("ALTER ROLE", "ROLE", n, "dsql_alter_role_failed"),
         Ddl::User(mode, u) => m(mode, "USER", &u.name, ["dsql_create_user_failed", "dsql_alter_user_failed", "dsql_create_user_failed", "dsql_recreate_user_failed"]),
+        Ddl::Drop(ObjKind::GlobalMapping, n) => x("", "MAPPING", n, "dsql_mapping_failed"),
+        Ddl::Drop(ObjKind::Mapping, n) => x("DROP MAPPING", "MAPPING", n, "dsql_mapping_failed"),
         Ddl::Drop(k, n) => {
             let (k, f) = match k {
                 ObjKind::Table => ("TABLE", "dsql_drop_table_failed"),
@@ -76,11 +78,13 @@ fn describe(d: &Ddl) -> (String, &'static str, String, &'static str) {
         }
         Ddl::Grant(_) => x("", "", "", "dsql_grant_failed"),
         Ddl::Revoke(_) | Ddl::RevokeAll(_) => x("", "", "", "dsql_revoke_failed"),
+        Ddl::Comment { kind: ObjKind::Mapping | ObjKind::GlobalMapping, name, .. } => x("", "MAPPING", name, "dsql_mapping_failed"),
         Ddl::Comment { name, .. } => x("", "", name, "dsql_comment_on_failed"),
         Ddl::Collation { name, .. } => x("CREATE COLLATION", "COLLATION", name, "dsql_create_collation_failed"),
         Ddl::AlterDatabase(_) => x("", "", "", "dsql_alter_database_failed"),
         Ddl::CharSetDefault(n, _) => x("ALTER CHARACTER SET", "CHARACTER SET", n, "dsql_alter_charset_failed"),
-        Ddl::Mapping => x("", "", "", "dsql_mapping_failed"),
+        Ddl::Mapping { name, global: true, .. } => x("", "MAPPING", name, "dsql_mapping_failed"),
+        Ddl::Mapping { mode, name, .. } => m(mode, "MAPPING", name, ["dsql_mapping_failed"; 4]),
     }
 }
 
@@ -95,7 +99,10 @@ impl Att {
         if c.tx.mode.read_only {
             return Err(gds("read_only_trans"));
         }
-        let (event, kind, name, failed) = describe(d);
+        let (mut event, kind, name, failed) = describe(d);
+        if matches!(d, Ddl::Mapping { mode: Mode::CreateOrAlter, global: false, .. }) && self.catalog().mappings.contains_key(&name) {
+            event = "ALTER MAPPING".into();
+        }
         let x = D { sql, a: self, c };
         // Um gatilho não dispara pelo comando que o cria.
         let known = self.catalog();
@@ -140,6 +147,18 @@ impl Att {
             if !name.is_empty() {
                 o = o.s(&name);
             }
+            if kind == "MAPPING" {
+                let (verb, global) = match d {
+                    Ddl::Mapping { mode, global, .. } => (match mode { Mode::Create => "CREATE", Mode::Alter => "ALTER", _ => "CREATE OR ALTER" }, *global),
+                    Ddl::Comment { kind, .. } => ("COMMENT ON", *kind == ObjKind::GlobalMapping),
+                    Ddl::Drop(k, _) => ("DROP", *k == ObjKind::GlobalMapping),
+                    _ => ("", false),
+                };
+                o = o.s(verb);
+                if global && (self.is_admin() || !e.is("miss_prvlg")) {
+                    o = o.gds(failed).s(&name).s(verb);
+                }
+            }
             o.chain(&e)
         })?;
         self.enter(&c.tx);
@@ -173,8 +192,16 @@ impl D<'_> {
         let ok = cat.grants.iter().any(|g| g.object.is_empty() && matches!(g.privilege, 'C' | 'A') && g.kind == kind && (g.grantee == self.a.user || g.grantee == "PUBLIC" || roles.contains(&g.grantee)));
         if ok { Ok(()) } else { Err(gds("dyn_no_create_priv").s(name)) }
     }
+    /// Altera os mapeamentos do banco ou os do servidor. Estes, como os usuários, valem na hora.
+    fn mappings(&self, global: bool, f: impl FnOnce(&mut crate::mapping::Mappings) -> Res<()>) -> Res<()> {
+        let ok = if global { self.a.is_server_admin() } else { self.a.is_admin() || self.cat().owner == self.a.user };
+        if !ok {
+            return Err(gds("adm_task_denied").gds("miss_prvlg").s("CHANGE_MAPPING_RULES"));
+        }
+        if global { self.a.sec.change_mappings(f) } else { self.alter(|c| f(&mut c.mappings)) }
+    }
     fn no_user_admin(&self, what: &str, priv_: &str) -> Error {
-        gds("random").s(format!("{what} record error")).gds("no_priv").s(priv_).s("TABLE").s("PLG$SRP_VIEW").gds("effective_user").s(&self.a.user)
+        gds("random").s(format!("{what} record error")).gds("no_priv").s(priv_).s("TABLE").s("PLG$SRP_VIEW").gds("effective_user").s(&self.a.server_user)
     }
     fn can_alter(&self, owner: &str, kind: ObjKind) -> Res<()> {
         let cat = self.cat();
@@ -400,10 +427,15 @@ impl D<'_> {
                     Ok(())
                 })
             }
-            Ddl::AlterRole(_) | Ddl::Mapping => Ok(()),
+            Ddl::AlterRole(_) => Ok(()),
+            Ddl::Mapping { mode, name, global, def } => self.mappings(*global, |m| crate::mapping::put(m, *mode, name, def)),
+            Ddl::Drop(k @ (ObjKind::Mapping | ObjKind::GlobalMapping), n) => self.mappings(*k == ObjKind::GlobalMapping, |m| crate::mapping::remove(m, n)),
+            Ddl::Comment { kind: k @ (ObjKind::Mapping | ObjKind::GlobalMapping), name, text, .. } => {
+                self.mappings(*k == ObjKind::GlobalMapping, |m| crate::mapping::comment(m, name, text.clone()))
+            }
             Ddl::User(mode, u) => {
-                let own = u.name == a.user && *mode == Mode::Alter && u.admin.is_none() && u.active.is_none();
-                if !a.is_admin() && !own {
+                let own = u.name == a.server_user && *mode == Mode::Alter && u.admin.is_none() && u.active.is_none();
+                if !a.is_server_admin() && !own {
                     if *mode == Mode::Alter {
                         return Err(gds("random").s(format!("record not found for user: {}", u.name)));
                     }
@@ -1455,7 +1487,7 @@ impl D<'_> {
                 })
             }
             ObjKind::User => {
-                if !a.is_admin() {
+                if !a.is_server_admin() {
                     return Err(self.no_user_admin("delete", "DELETE"));
                 }
                 a.sec.remove(n)

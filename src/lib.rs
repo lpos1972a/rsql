@@ -20,6 +20,7 @@ pub mod external;
 pub mod extfile;
 pub mod funcs;
 pub mod lexer;
+pub mod mapping;
 pub mod optimizer;
 pub mod parser;
 pub mod parser_ddl;

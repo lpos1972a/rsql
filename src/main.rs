@@ -19,6 +19,7 @@ Uso: rsqld [opções]
   --cache MB            memória para dados lidos do disco (padrão 512)
   --tx-memory MB        limite das mudanças ainda não confirmadas, que ficam em memória
                         (padrão: conforme a memória da máquina)
+  --no-mapping          ignora os mapeamentos de usuários (para recuperar o acesso)
   --no-sync             não espera o disco no commit (mais rápido, pode perder dados em queda de energia)
   --trace               mostra cada pacote recebido, para diagnóstico (inclui valores de parâmetros)
   --set-password        define a senha do SYSDBA, lida de RSQL_PASSWORD, e sai
@@ -37,6 +38,7 @@ fn main() {
     let (mut listen, mut port, mut data) = ("127.0.0.1".to_string(), 3050u16, PathBuf::from("data"));
     let (mut restrict, mut crypt, mut sync, mut set, mut trace) = (false, false, true, false, false);
     let mut external: Vec<PathBuf> = vec![];
+    let mut no_mapping = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| fail(format!("falta o valor de {a}")));
@@ -56,6 +58,7 @@ fn main() {
                 rsql::disk::set_tx_memory(mb.saturating_mul(1 << 20));
             }
             "--no-sync" => sync = false,
+            "--no-mapping" => no_mapping = true,
             "--trace" => trace = true,
             "--set-password" => set = true,
             "--help" | "-h" => {
@@ -79,7 +82,8 @@ fn main() {
             fail("--external-dir não pode conter o diretório de dados nem estar dentro dele");
         }
     }
-    let sec = Security::open(&data.join("security.json")).unwrap_or_else(|e| fail(format!("security.json: {e}")));
+    let mut sec = Security::open(&data.join("security.json")).unwrap_or_else(|e| fail(format!("security.json: {e}")));
+    sec.no_mapping = no_mapping;
     let given = std::env::var("RSQL_PASSWORD").ok().filter(|p| !p.is_empty());
     if set || sec.get("SYSDBA").is_none() {
         let pw = match given {

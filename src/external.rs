@@ -599,7 +599,7 @@ impl Att {
             if local && !self.sec.check(&u, t.password) {
                 return Err(gds("login"));
             }
-            if u != self.user {
+            if u != self.login {
                 return Ok(false);
             }
         }
@@ -625,7 +625,7 @@ impl Att {
                 if !(u.is_empty() && t.password.is_empty() || self.sec.check(&u, t.password)) {
                     return Err(gds("login"));
                 }
-                let u = if u.is_empty() { self.user.clone() } else { u };
+                let u = if u.is_empty() { self.login.clone() } else { u };
                 let s = self.host()?.inner(&u, &self.client)?;
                 let mut c = Client::over(s)?;
                 c.timeouts = true;

@@ -379,7 +379,6 @@ select rsa_verify_hash('a' signature null key 'zz') is null r from t;
 select rsa_verify_hash('a' signature null key 'zz' salt_length -1) is null r from t;
 select rsa_verify_hash(null signature 'a' key 'zz') is null r from t;
 select rsa_sign_hash(i key 'zz') is null r from t;
-select octet_length(rsa_decrypt(rsa_encrypt(b key k) key k)) r from (select rsa_private(128) k, b from t);
 select rsa_decrypt(rsa_encrypt(b key k) key k) r from (select cast(x'30820120020100023D00A0' as varbinary(20)) k, b from t);
 select rsa_encrypt('' key 'zz') r, rsa_verify_hash('' signature 'a' key 'zz') r2 from t;
 

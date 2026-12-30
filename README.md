@@ -35,6 +35,7 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 | `--require-crypt` | recusa conexões sem cifra |
 | `--cache MB` | memória para dados lidos do disco (padrão 512) |
 | `--tx-memory MB` | limite das mudanças ainda não confirmadas (padrão: conforme a memória da máquina) |
+| `--no-mapping` | ignora os mapeamentos de usuários, para recuperar o acesso se um deles trancar o SYSDBA |
 | `--no-sync` | não espera o disco no commit |
 
 ## O que funciona
@@ -48,7 +49,7 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 | PSQL | procedures, funções, pacotes, sub-rotinas, `EXECUTE BLOCK`, cursores roláveis, tratamento de exceções, `EXECUTE STATEMENT` (inclusive `ON EXTERNAL`, `AS USER` e `ROLE`, com outro banco no RSQL ou no Firebird), transações autônomas, gatilhos de tabela, de banco e de DDL |
 | Criptografia | `ENCRYPT` e `DECRYPT` (AES, Anubis, Blowfish, Khazad, RC5, RC6, SAFER+, Twofish, XTEA, ChaCha20, RC4 e SOBER-128, com os modos ECB, CBC, CFB, OFB e CTR), `RSA_PRIVATE`, `RSA_PUBLIC`, `RSA_ENCRYPT`, `RSA_DECRYPT`, `RSA_SIGN_HASH` e `RSA_VERIFY_HASH`, `CRYPT_HASH`; chaves e dados cifrados servem para o RSQL e para o Firebird |
 | Transações | `SNAPSHOT`, `READ COMMITTED` (três variantes), `WAIT`, `NO WAIT`, `LOCK TIMEOUT`, savepoints, detecção de deadlock, commit em duas fases com recuperação de transações em limbo |
-| Segurança | usuários, papéis (inclusive padrão e aninhados), privilégios por objeto e coluna, `SQL SECURITY`, autenticação SRP (SHA-1 a SHA-512), cifra ChaCha e Arc4 |
+| Segurança | usuários, papéis (inclusive padrão e aninhados), privilégios por objeto e coluna, `SQL SECURITY`, mapeamento de usuários e papéis, do banco e do servidor (`CREATE MAPPING`, `SET TRUSTED ROLE`), autenticação SRP (SHA-1 a SHA-512), cifra ChaCha e Arc4 |
 | Rede | protocolos 13 a 18, compressão, cancelamento, tempos limite, lotes, eventos, serviços de usuários, backup, restauração e estatísticas |
 | Metadados | tabelas `RDB$`, `MON$` e `SEC$` mais usadas, comandos `SHOW` do isql e `isql -x` para extrair o script do banco |
 
@@ -63,11 +64,13 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 - **UDR e UDF, filtros de blob.**
 - **Replicação, shadows, cifra do banco em disco, `nbackup` incremental, trace por serviço.**
 - **`CAST ... FORMAT`.**
-- **Autenticação `Legacy_Auth` e mapeamento de usuários** (`CREATE MAPPING` é aceito e ignorado).
+- **Autenticação `Legacy_Auth`.**
 - **Requisições BLR em geral.** Só as de leitura usadas pelo isql; por isso o `gbak` não funciona. O serviço de backup do próprio RSQL sim.
 
 Diferenças de comportamento conhecidas:
 
+- Mapeamentos globais, assim como usuários, valem na hora, sem esperar o commit nem voltar com `ROLLBACK`.
+- Um mapeamento do banco que leve ao SYSDBA dá poder sobre aquele banco, mas não permite criar usuários, mapeamentos globais ou bancos.
 - `PLAN` escrito na consulta é aceito, mas o otimizador escolhe o plano.
 - Não há o erro "object in use" em DDL: a alteração é feita, e as outras conexões a veem após o commit.
 - `SNAPSHOT TABLE STABILITY` se comporta como `SNAPSHOT`.
@@ -119,7 +122,7 @@ Resultados desta versão:
 
 | Verificação | Resultado |
 |---|---|
-| Saída do isql contra o Firebird 5.0.4 (5.000 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
+| Saída do isql contra o Firebird 5.0.4 (5.700 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
 | Chaves, dados cifrados e assinaturas trocados com o Firebird 5.0.4 | 2.010 comparações, nenhuma diferença |
 | Testes do driver Python `firebirdsql` 1.5.2 | todos passam (2 são pulados pelo próprio driver) |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |
@@ -137,6 +140,7 @@ Resultados desta versão:
 | `catalog`, `sys` | catálogo e tabelas de sistema |
 | `value`, `decimal`, `datetime`, `charset`, `pattern`, `funcs` | tipos e funções |
 | `crypto` | cifras de bloco e de fluxo e RSA |
+| `mapping` | mapeamento de usuários e papéis |
 | `external` | cliente de rede e conexões de `EXECUTE STATEMENT ... ON EXTERNAL` |
 | `extfile` | tabelas externas: formato do registro e acesso aos arquivos |
 | `server`, `wire`, `srp`, `blr`, `events`, `sec` | rede, autenticação, eventos e usuários |

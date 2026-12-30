@@ -117,6 +117,10 @@ pub fn lex(src: &str) -> Res<Vec<Token>> {
             tok = Tok::Str(s, introducer(&mut out, src, start));
         } else if c == '"' {
             let (s, e) = quoted(i, b'"')?;
+            if s.is_empty() {
+                let (l, c) = line_col(src, i);
+                return Err(gds("dsql_error").gds("sqlerr").n(-104).gds("dyn_zero_len_id").gds("dsql_line_col_error").n(l).n(c));
+            }
             i = e;
             tok = Tok::Id(s.trim_end().to_string(), true);
         } else if (c == 'x' || c == 'X') && b.get(i + 1) == Some(&b'\'') {

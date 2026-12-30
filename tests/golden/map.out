@@ -1,0 +1,698 @@
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 26
+-'plug'
+At line 15 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 20
+-from
+At line 16 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 47
+-to
+At line 17 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 54
+-group
+At line 18 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 37
+-serverwide
+At line 19 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 34
+-serverwide
+At line 20 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 61
+-'joao'
+At line 22 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S01
+unsuccessful metadata update
+-CREATE MAPPING M1 failed
+-Mapping M1 already exists
+After line 23 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-ALTER MAPPING NAO failed
+-Mapping NAO does not exist
+After line 25 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Unexpected end of command - line 1, column 31
+After line 27 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-DROP MAPPING NAO failed
+-Mapping NAO does not exist
+After line 28 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-DROP MAPPING NAO failed
+-DROP MAPPING NAO failed
+-Mapping NAO does not exist
+After line 29 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 17
+-exists
+At line 31 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 19
+-not
+At line 32 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 10
+-mapping
+At line 33 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-COMMENT ON MAPPING M1 failed
+-COMMENT ON MAPPING M1 failed
+-Mapping M1 does not exist
+After line 34 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-COMMENT ON MAPPING NAO failed
+-Mapping NAO does not exist
+After line 35 in file /tmp/map.sql
+
+RDB$MAP_NAME                    M1                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  SRP                                                                                                                                                                                                                                                         
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    ANA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+RDB$MAP_TO_TYPE                 0
+RDB$MAP_TO                      CARLA                                                                                                                                                                                                                                                       
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION BLOB 
+coment
+
+RDB$MAP_NAME                    M10                                                                                                                                                                                                                                                         
+RDB$MAP_USING                   *   
+RDB$MAP_PLUGIN                  <null>
+RDB$MAP_DB                      abc                                                                                                                                                                                                                                                         
+RDB$MAP_FROM_TYPE               PREDEFINED_GROUP                                                                                                                                                                                                                                            
+RDB$MAP_FROM                    DOMAIN_ANY_RID_ADMINS                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
+RDB$MAP_TO_TYPE                 1
+RDB$MAP_TO                      RDB$ADMIN                                                                                                                                                                                                                                                   
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M17                                                                                                                                                                                                                                                         
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  srp                                                                                                                                                                                                                                                         
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    ANA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+RDB$MAP_TO_TYPE                 1
+RDB$MAP_TO                      NAOEXISTE                                                                                                                                                                                                                                                   
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M19                                                                                                                                                                                                                                                         
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  SRP                                                                                                                                                                                                                                                         
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+RDB$MAP_TO_TYPE                 0
+RDB$MAP_TO                      abc def                                                                                                                                                                                                                                                     
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M2                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  SRP                                                                                                                                                                                                                                                         
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    BIA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+RDB$MAP_TO_TYPE                 0
+RDB$MAP_TO                      <null>
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M3                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  <null>
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+RDB$MAP_TO_TYPE                 0
+RDB$MAP_TO                      <null>
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M4                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  SRP                                                                                                                                                                                                                                                         
+RDB$MAP_DB                      outro.fdb                                                                                                                                                                                                                                                   
+RDB$MAP_FROM_TYPE               GROUP                                                                                                                                                                                                                                                       
+RDB$MAP_FROM                    G1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          
+RDB$MAP_TO_TYPE                 1
+RDB$MAP_TO                      <null>
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M5                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  <null>
+RDB$MAP_DB                      OUTRO                                                                                                                                                                                                                                                       
+RDB$MAP_FROM_TYPE               Algo                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    Nome x                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      
+RDB$MAP_TO_TYPE                 1
+RDB$MAP_TO                      R2                                                                                                                                                                                                                                                          
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M6                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   S   
+RDB$MAP_PLUGIN                  <null>
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    U                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+RDB$MAP_TO_TYPE                 0
+RDB$MAP_TO                      <null>
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M7                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   M   
+RDB$MAP_PLUGIN                  <null>
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+RDB$MAP_TO_TYPE                 0
+RDB$MAP_TO                      <null>
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M8                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   M   
+RDB$MAP_PLUGIN                  <null>
+RDB$MAP_DB                      x                                                                                                                                                                                                                                                           
+RDB$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    Zé                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+RDB$MAP_TO_TYPE                 0
+RDB$MAP_TO                      Zé                                                                                                                                                                                                                                                         
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+RDB$MAP_NAME                    M9                                                                                                                                                                                                                                                          
+RDB$MAP_USING                   *   
+RDB$MAP_PLUGIN                  <null>
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               ROLE                                                                                                                                                                                                                                                        
+RDB$MAP_FROM                    *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+RDB$MAP_TO_TYPE                 1
+RDB$MAP_TO                      <null>
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+
+M1 USING PLUGIN SRP FROM USER 'ANA' TO USER CARLA
+M10 USING * IN abc FROM PREDEFINED_GROUP 'DOMAIN_ANY_RID_ADMINS' TO ROLE RDB$ADMIN
+M17 USING PLUGIN srp FROM USER 'ANA' TO ROLE NAOEXISTE
+M19 USING PLUGIN SRP FROM ANY USER TO USER abc def
+M2 USING PLUGIN SRP FROM USER 'BIA' TO USER 
+M3 USING ANY PLUGIN FROM ANY USER TO USER 
+M4 USING PLUGIN SRP IN outro.fdb FROM GROUP 'G1' TO ROLE 
+M5 USING ANY PLUGIN IN OUTRO FROM Algo 'Nome x' TO ROLE R2
+M6 USING ANY PLUGIN SERVERWIDE FROM USER 'U' TO USER 
+M7 USING MAPPING FROM ANY USER TO USER 
+M8 USING MAPPING IN x FROM USER 'Zé' TO USER Zé
+M9 USING * FROM ANY ROLE TO ROLE 
+M1 USING PLUGIN SRP FROM USER 'ANA' TO USER CARLA
+Command error: show mappings
+Statement failed, SQLSTATE = 42S01
+unsuccessful metadata update
+-CREATE MAPPING G1 failed
+-CREATE MAPPING G1 failed
+-Mapping G1 already exists
+After line 43 in file /tmp/map.sql
+
+SEC$MAP_NAME                    G1                                                                                                                                                                                                                                                          
+SEC$MAP_USING                   P   
+SEC$MAP_PLUGIN                  SRP                                                                                                                                                                                                                                                         
+SEC$MAP_DB                      <null>
+SEC$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+SEC$MAP_FROM                    BIA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+SEC$MAP_TO_TYPE                 0
+SEC$MAP_TO                      BRUNA                                                                                                                                                                                                                                                       
+SEC$DESCRIPTION                 <null>
+
+
+M1 USING PLUGIN SRP FROM USER 'ANA' TO USER CARLA
+M10 USING * IN abc FROM PREDEFINED_GROUP 'DOMAIN_ANY_RID_ADMINS' TO ROLE RDB$ADMIN
+M17 USING PLUGIN srp FROM USER 'ANA' TO ROLE NAOEXISTE
+M19 USING PLUGIN SRP FROM ANY USER TO USER abc def
+M2 USING PLUGIN SRP FROM USER 'BIA' TO USER 
+M3 USING ANY PLUGIN FROM ANY USER TO USER 
+M4 USING PLUGIN SRP IN outro.fdb FROM GROUP 'G1' TO ROLE 
+M5 USING ANY PLUGIN IN OUTRO FROM Algo 'Nome x' TO ROLE R2
+M6 USING ANY PLUGIN SERVERWIDE FROM USER 'U' TO USER 
+M7 USING MAPPING FROM ANY USER TO USER 
+M8 USING MAPPING IN x FROM USER 'Zé' TO USER Zé
+M9 USING * FROM ANY ROLE TO ROLE 
+
+*** Global mapping ***
+G1 USING PLUGIN SRP FROM USER 'BIA' TO USER BRUNA
+
+SEC$MAP_NAME                    G1                                                                                                                                                                                                                                                          
+SEC$MAP_USING                   P   
+SEC$MAP_PLUGIN                  SRP                                                                                                                                                                                                                                                         
+SEC$MAP_DB                      <null>
+SEC$MAP_FROM_TYPE               USER                                                                                                                                                                                                                                                        
+SEC$MAP_FROM                    BIA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+SEC$MAP_TO_TYPE                 0
+SEC$MAP_TO                      DORA                                                                                                                                                                                                                                                        
+SEC$DESCRIPTION BLOB 
+coment
+
+
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-DROP MAPPING G1 failed
+-DROP MAPPING G1 failed
+-Mapping G1 does not exist
+After line 51 in file /tmp/map.sql
+
+RDB$MAP_NAME                    AutoAdminImplementationMapping                                                                                                                                                                                                                              
+RDB$MAP_USING                   P   
+RDB$MAP_PLUGIN                  Win_Sspi                                                                                                                                                                                                                                                    
+RDB$MAP_DB                      <null>
+RDB$MAP_FROM_TYPE               Predefined_Group                                                                                                                                                                                                                                            
+RDB$MAP_FROM                    DOMAIN_ANY_RID_ADMINS                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
+RDB$MAP_TO_TYPE                 1
+RDB$MAP_TO                      RDB$ADMIN                                                                                                                                                                                                                                                   
+RDB$SYSTEM_FLAG                 0
+RDB$DESCRIPTION                 <null>
+
+
+Statement failed, SQLSTATE = 0A000
+Deprecated backward compatibility ALTER ROLE ... SET/DROP AUTO ADMIN mapping may be used only for RDB$ADMIN role
+After line 55 in file /tmp/map.sql
+
+COUNT                           0
+
+
+Statement failed, SQLSTATE = 0P000
+Your attachment has no trusted role
+After line 57 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 29
+-'x'
+At line 59 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 50
+-'x'
+At line 60 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Zero length identifiers are not allowed
+-At line 1, column 48
+After line 60 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 29
+-from
+At line 62 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 31
+-from
+At line 63 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 28
+-from
+At line 64 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 33
+-serverwide
+At line 65 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-DROP MAPPING AutoAdminImplementationMapping failed
+-Mapping AutoAdminImplementationMapping does not exist
+After line 65 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-DROP MAPPING AutoAdminImplementationMapping failed
+-Mapping AutoAdminImplementationMapping does not exist
+After line 66 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-ALTER MAPPING B failed
+-ALTER MAPPING B failed
+-Mapping B does not exist
+After line 68 in file /tmp/map.sql
+Statement failed, SQLSTATE = 42S02
+unsuccessful metadata update
+-COMMENT ON MAPPING B failed
+-COMMENT ON MAPPING B failed
+-Mapping B does not exist
+After line 68 in file /tmp/map.sql
+
+COUNT                           0
+
+
+Rolling back work.
+
+USER                            CARLOS
+ROLE                            NONE
+MU                              CARLOS                                                                                                                                                                                                                                                      
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+USER                            CARLOS
+ROLE                            NONE
+MU                              CARLOS                                                                                                                                                                                                                                                      
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+USER                            CARLOS
+ROLE                            R2
+MU                              CARLOS                                                                                                                                                                                                                                                      
+MR                              R2                                                                                                                                                                                                                                                          
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+USER                            BIA
+ROLE                            NONE
+MU                              BIA                                                                                                                                                                                                                                                         
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Srp256
+
+
+Statement failed, SQLSTATE = 28000
+no permission for SELECT access to TABLE SEG
+-Effective user is BIA
+After line 84 in file /tmp/map.sql
+Rolling back work.
+
+ROLE                            R2
+
+
+Statement failed, SQLSTATE = 0P000
+Your attachment has no trusted role
+After line 87 in file /tmp/map.sql
+Rolling back work.
+
+USER                            CARLOS
+ROLE                            R2
+MU                              CARLOS                                                                                                                                                                                                                                                      
+MR                              R2                                                                                                                                                                                                                                                          
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+USER                            CARLOS
+ROLE                            R2
+MU                              CARLOS                                                                                                                                                                                                                                                      
+MR                              R2                                                                                                                                                                                                                                                          
+MM                              Mapped from Srp256
+
+
+
+ROLE                            NONE
+
+
+
+ROLE                            R2
+
+
+Rolling back work.
+
+USER                            ANA
+ROLE                            R1
+MU                              ANA                                                                                                                                                                                                                                                         
+MR                              R1                                                                                                                                                                                                                                                          
+MM                              Srp256
+
+
+Rolling back work.
+
+USER                            BIA
+ROLE                            R1
+MU                              BIA                                                                                                                                                                                                                                                         
+MR                              R1                                                                                                                                                                                                                                                          
+MM                              Srp256
+
+
+Rolling back work.
+
+USER                            BIA
+ROLE                            R1
+MU                              BIA                                                                                                                                                                                                                                                         
+MR                              R1                                                                                                                                                                                                                                                          
+MM                              Srp256
+
+
+Statement failed, SQLSTATE = 0P000
+Role R1 is invalid or unavailable
+After line 104 in file /tmp/map.sql
+
+ROLE                            R1
+
+
+Rolling back work.
+Statement failed, SQLSTATE = 08004
+Multiple maps found for ANA
+After line 108 in file /tmp/map.sql
+
+USER                            BIA
+ROLE                            R1
+MU                              BIA                                                                                                                                                                                                                                                         
+MR                              R1                                                                                                                                                                                                                                                          
+MM                              Srp256
+
+
+Rolling back work.
+
+USER                            ANA
+ROLE                            RDB$ADMIN
+MU                              ANA                                                                                                                                                                                                                                                         
+MR                              RDB$ADMIN                                                                                                                                                                                                                                                   
+MM                              Srp256
+
+
+A                               INTEGER Nullable 
+
+COUNT                           0
+
+
+Statement failed, SQLSTATE = 28000
+add record error
+-no permission for INSERT access to TABLE PLG$SRP_VIEW
+-Effective user is ANA
+After line 118 in file /tmp/map.sql
+Rolling back work.
+
+USER                            SYSDBA
+ROLE                            NONE
+MU                              SYSDBA                                                                                                                                                                                                                                                      
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Mapped from Srp256
+
+
+
+COUNT                           0
+
+
+Statement failed, SQLSTATE = 28000
+add record error
+-no permission for INSERT access to TABLE PLG$SRP_VIEW
+-Effective user is ANA
+After line 124 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-CREATE MAPPING NAO_PODE failed
+-CREATE MAPPING NAO_PODE failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 124 in file /tmp/map.sql
+Statement failed, SQLSTATE = HY000
+record not found for user: BIA
+After line 124 in file /tmp/map.sql
+Rolling back work.
+
+USER                            ANA
+ROLE                            NONE
+MU                              ANA                                                                                                                                                                                                                                                         
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Srp256
+
+
+Rolling back work.
+
+USER                            CARLOS
+ROLE                            NONE
+MU                              CARLOS                                                                                                                                                                                                                                                      
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+USER                            BIA
+ROLE                            NONE
+MU                              BIA                                                                                                                                                                                                                                                         
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Srp256
+
+
+Rolling back work.
+
+USER                            DORA
+ROLE                            NONE
+MU                              DORA                                                                                                                                                                                                                                                        
+MR                              NONE                                                                                                                                                                                                                                                        
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+USER                            CARLOS
+ROLE                            R1
+MU                              CARLOS                                                                                                                                                                                                                                                      
+MR                              R1                                                                                                                                                                                                                                                          
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+USER                            ZECA
+ROLE                            R1
+MU                              ZECA                                                                                                                                                                                                                                                        
+MR                              R1                                                                                                                                                                                                                                                          
+MM                              Mapped from Srp256
+
+
+Rolling back work.
+
+COUNT                           0
+
+
+
+E                               CREATE MAPPING
+O                               MAPPING
+N                               A
+
+E                               ALTER MAPPING
+O                               MAPPING
+N                               A
+
+E                               ALTER MAPPING
+O                               MAPPING
+N                               A
+
+E                               CREATE MAPPING
+O                               MAPPING
+N                               B
+
+E                               DROP MAPPING
+O                               MAPPING
+N                               B
+
+
+Rolling back work.
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-CREATE MAPPING C failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 158 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-ALTER MAPPING A failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 159 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-CREATE OR ALTER MAPPING A failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 159 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-DROP MAPPING A failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 159 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-COMMENT ON MAPPING A failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 159 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-CREATE MAPPING C failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 159 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-DROP MAPPING C failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 159 in file /tmp/map.sql
+Statement failed, SQLSTATE = 28000
+unsuccessful metadata update
+-CREATE OR ALTER MAPPING AutoAdminImplementationMapping failed
+-Unable to perform operation
+-System privilege CHANGE_MAPPING_RULES is missing
+After line 159 in file /tmp/map.sql
+
+COUNT                           1
+
+
+
+COUNT                           0
+
+
+Statement failed, SQLSTATE = 0P000
+Your attachment has no trusted role
+After line 159 in file /tmp/map.sql
+Rolling back work.

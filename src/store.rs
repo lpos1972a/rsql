@@ -167,6 +167,7 @@ pub struct MonStmt {
 #[derive(Clone, Debug)]
 pub struct MonAtt {
     pub user: String,
+    pub method: String,
     pub role: String,
     pub client: crate::exec::Client,
     pub cs: u8,

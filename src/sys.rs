@@ -128,6 +128,28 @@ const DDL_EVENTS: &[&str] = &[
     "ALTER PACKAGE", "DROP PACKAGE", "CREATE PACKAGE BODY", "DROP PACKAGE BODY", "CREATE MAPPING", "ALTER MAPPING", "DROP MAPPING",
 ];
 
+/// Linha de RDB$AUTH_MAPPING ou de SEC$GLOBAL_AUTH_MAPPING.
+fn mapping_row(local: bool, (name, m): (&String, &crate::mapping::Mapping)) -> Cols<'static> {
+    let c = |rdb, sec| if local { rdb } else { sec };
+    let s = |v: &str| str_val(v.to_string());
+    let os = |v: &Option<String>| v.as_ref().map_or(Value::Null, |v| s(v));
+    let mut v = vec![
+        (c("RDB$MAP_NAME", "SEC$MAP_NAME"), s(name)),
+        (c("RDB$MAP_USING", "SEC$MAP_USING"), str_val(m.using.to_string())),
+        (c("RDB$MAP_PLUGIN", "SEC$MAP_PLUGIN"), os(&m.plugin)),
+        (c("RDB$MAP_DB", "SEC$MAP_DB"), os(&m.db)),
+        (c("RDB$MAP_FROM_TYPE", "SEC$MAP_FROM_TYPE"), s(&m.from_type)),
+        (c("RDB$MAP_FROM", "SEC$MAP_FROM"), s(&m.from)),
+        (c("RDB$MAP_TO_TYPE", "SEC$MAP_TO_TYPE"), Value::Int(m.to_role as i128, 0)),
+        (c("RDB$MAP_TO", "SEC$MAP_TO"), os(&m.to)),
+        (c("RDB$DESCRIPTION", "SEC$DESCRIPTION"), os(&m.comment)),
+    ];
+    if local {
+        v.push(("RDB$SYSTEM_FLAG", Value::Int(0, 0)));
+    }
+    v
+}
+
 fn kind_id(k: ObjKind) -> i32 {
     match k {
         ObjKind::Table => 0,
@@ -146,6 +168,7 @@ fn kind_id(k: ObjKind) -> i32 {
         ObjKind::Collation => 17,
         ObjKind::Package => 18,
         ObjKind::Database => 20,
+        ObjKind::Mapping | ObjKind::GlobalMapping => 23,
     }
 }
 
@@ -693,6 +716,8 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 put(vec![("RDB$ROLE_NAME", s(name)), ("RDB$OWNER_NAME", s(&r.owner)), ("RDB$DESCRIPTION", os(&r.comment)), ("RDB$SYSTEM_FLAG", n((name == "RDB$ADMIN") as i32))]);
             }
         }
+        "RDB$AUTH_MAPPING" => cat.mappings.iter().for_each(|m| put(mapping_row(true, m))),
+        "SEC$GLOBAL_AUTH_MAPPING" if a.is_server_admin() => a.sec.mappings().iter().for_each(|m| put(mapping_row(false, m))),
         "RDB$USER_PRIVILEGES" => {
             let owned = cat.relations.values().map(|r| (&r.name, &r.owner, ObjKind::Table, "SIUDR"));
             let owned = owned
@@ -840,7 +865,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                     ("MON$CLIENT_VERSION", s(&m.client.version)),
                     ("MON$REMOTE_HOST", s(&m.client.host)),
                     ("MON$REMOTE_OS_USER", s(&m.client.os_user)),
-                    ("MON$AUTH_METHOD", s("Srp256")),
+                    ("MON$AUTH_METHOD", s(&m.method)),
                     ("MON$SYSTEM_FLAG", n(0)),
                     ("MON$WIRE_COMPRESSED", Value::Bool(m.client.compressed)),
                     ("MON$WIRE_ENCRYPTED", Value::Bool(!m.client.crypt.is_empty())),
@@ -907,7 +932,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
         }
         "SEC$USERS" => {
             for u in a.sec.list() {
-                if !a.is_admin() && u.name != a.user {
+                if !a.is_server_admin() && u.name != a.server_user {
                     continue;
                 }
                 put(vec![
@@ -924,7 +949,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
         }
         "SEC$USER_ATTRIBUTES" => {
             for u in a.sec.list() {
-                if !a.is_admin() && u.name != a.user {
+                if !a.is_server_admin() && u.name != a.server_user {
                     continue;
                 }
                 for (k, v) in &u.tags {

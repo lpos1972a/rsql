@@ -9,7 +9,7 @@ host=${1:-127.0.0.1/3050}; shift
 : "${ISC_PASSWORD:?defina ISC_PASSWORD com a senha do SYSDBA}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 rc=0
-for f in ${@:-expr query join dml psql feat priv array ext extprm exttx extfile crypt}; do
+for f in ${@:-expr query join dml psql feat priv array ext extprm exttx extfile crypt map}; do
   db="$host:${BASE:-}golden_$f.fdb"; ext="$host:${BASE:-}golden_${f}_x.fdb"
   { echo "create database '$db' user 'sysdba' password '$ISC_PASSWORD' default character set utf8;"
     sed "s|&DB|$db|g; s|&EXT|$ext|g; s|&F|golden_$$_|g; s|password 'masterkey'|password '$ISC_PASSWORD'|g" "sql/$f.sql"; echo "commit; connect '$db' user 'sysdba' password '$ISC_PASSWORD'; drop database;"; } > "$tmp/$f.sql"

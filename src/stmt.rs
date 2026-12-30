@@ -432,7 +432,7 @@ impl Att {
                 }
                 self.set_role(r)
             }
-            Session::TrustedRole => Err(gds("miss_trusted_role")),
+            Session::TrustedRole => self.set_role(self.trusted_role.as_deref().ok_or_else(|| gds("miss_trusted_role"))?),
             Session::TimeZone(z) => {
                 self.tz.set(match z {
                     Some(z) => dt::parse_zone(z).ok_or_else(|| gds("invalid_timezone_region").s(z))?,
@@ -460,7 +460,7 @@ impl Att {
                 self.stmt_timeout.set(0);
                 self.idle_timeout.set(0);
                 let r = self.login_role.clone();
-                self.set_role(if !r.is_empty() && self.may_use(&r) { &r } else { "NONE" })
+                self.set_role(if !r.is_empty() && self.may_use(&r) { &r } else { self.trusted_role.as_deref().unwrap_or("NONE") })
             }
             Session::DecfloatRound(_) | Session::DecfloatTraps | Session::Optimize | Session::Debug => Ok(()),
         }
@@ -476,7 +476,7 @@ impl Att {
         let cat = self.catalog();
         cat.roles.contains_key(r) && ({
             // Nem o dono do papel nem SYSDBA o usam sem GRANT.
-            r == "RDB$ADMIN" && (self.user == "SYSDBA" || self.sec.get(&self.user).is_some_and(|u| u.admin))
+            r == "RDB$ADMIN" && (self.user == "SYSDBA" || self.user == self.server_user && self.sec.get(&self.user).is_some_and(|u| u.admin))
                 || cat.grants.iter().any(|g| g.privilege == 'M' && g.object == r && (g.grantee == self.user || g.grantee == "PUBLIC"))
         })
     }
@@ -486,7 +486,7 @@ impl Att {
             return Err(gds("login_same_as_role_name").s(&self.user));
         }
         let r = ident_case(&self.login_role);
-        self.set_role(if !r.is_empty() && self.may_use(&r) { &r } else { "NONE" })
+        self.set_role(if !r.is_empty() && self.may_use(&r) { &r } else { self.trusted_role.as_deref().unwrap_or("NONE") })
     }
 
     /// Gatilhos ON CONNECT / ON DISCONNECT.
