@@ -154,9 +154,7 @@ impl D<'_> {
         (l as u32, c as u32)
     }
     fn comp<'x>(&'x self, src: &'x str) -> Compiler<'x> {
-        let mut c = Compiler::new(self.a, self.cat(), if src.is_empty() { self.sql } else { src });
-        c.literal_cs = charset::UTF8;
-        c
+        Compiler::new(self.a, self.cat(), if src.is_empty() { self.sql } else { src }).stored()
     }
     fn can_create(&self, kind: ObjKind, name: &str) -> Res<()> {
         let cat = self.cat();

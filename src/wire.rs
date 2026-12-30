@@ -120,12 +120,14 @@ pub struct In {
     inflate: Option<Decompress>,
     /// Bytes decifrados ainda por descomprimir.
     packed: Vec<u8>,
+    /// Nas conexões que este servidor abre: interrompe a espera se a sessão for cancelada.
+    pub stop: Option<crate::external::Stop>,
     /// Maior campo aceito; pequeno até a autenticação.
     pub limit: usize,
 }
 impl In {
     pub fn new(s: TcpStream) -> In {
-        In { s, buf: vec![], pos: 0, cipher: None, inflate: None, packed: vec![], limit: 64 << 10 }
+        In { s, buf: vec![], pos: 0, cipher: None, inflate: None, packed: vec![], stop: None, limit: 64 << 10 }
     }
     /// Passa a decifrar, inclusive o que já foi lido mas não consumido.
     pub fn encrypt(&mut self, mut c: Cipher) {
@@ -175,7 +177,12 @@ impl In {
     }
     fn receive(&mut self) -> io::Result<()> {
         self.buf.resize(32 << 10, 0);
-        let n = self.s.read(&mut self.buf)?;
+        let n = loop {
+            match self.s.read(&mut self.buf) {
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) && self.stop.as_mut().is_some_and(|s| s.wait()) => {}
+                r => break r?,
+            }
+        };
         self.buf.truncate(n);
         self.pos = 0;
         if n == 0 {
@@ -694,7 +701,8 @@ impl Reader {
                 }
                 36 => {
                     let b = r.uint()?;
-                    let n = r.uint()? as usize;
+                    // O tamanho viaja como inteiro de 16 bits, às vezes com o sinal estendido.
+                    let n = r.uint()? as u16 as usize;
                     r.bytes()?;
                     GetSegment(b, n)
                 }

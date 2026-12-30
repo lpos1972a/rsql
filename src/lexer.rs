@@ -9,7 +9,8 @@ pub enum Tok {
     Num(String),
     /// Texto e, se houver, o introdutor `_CHARSET`.
     Str(String, Option<String>),
-    Hex(Vec<u8>),
+    /// Bytes e o charset de um prefixo `_charset`.
+    Hex(Vec<u8>, Option<String>),
     Sym(&'static str),
     Eof,
 }
@@ -39,6 +40,14 @@ fn id_start(c: char) -> bool {
 }
 fn id_part(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Retira o `_charset` escrito logo antes de um literal.
+fn introducer(out: &mut Vec<Token>, src: &str, start: usize) -> Option<String> {
+    let Some(Token { tok: Tok::Id(n, false), end, .. }) = out.last() else { return None };
+    let cs = (n.starts_with('_') && src[*end..start].trim().is_empty()).then(|| n[1..].to_string())?;
+    out.pop();
+    Some(cs)
 }
 
 pub fn lex(src: &str) -> Res<Vec<Token>> {
@@ -105,16 +114,7 @@ pub fn lex(src: &str) -> Res<Vec<Token>> {
                     break;
                 }
             }
-            let mut cs = None;
-            if let Some(Token { tok: Tok::Id(n, false), end, .. }) = out.last() {
-                if n.starts_with('_') && src[*end..start].trim().is_empty() {
-                    cs = Some(n[1..].to_string());
-                }
-            }
-            if cs.is_some() {
-                out.pop();
-            }
-            tok = Tok::Str(s, cs);
+            tok = Tok::Str(s, introducer(&mut out, src, start));
         } else if c == '"' {
             let (s, e) = quoted(i, b'"')?;
             i = e;
@@ -133,7 +133,7 @@ pub fn lex(src: &str) -> Res<Vec<Token>> {
                 }
             }
             s.retain(|c| c != ' ');
-            tok = Tok::Hex(unhex(&s).ok_or_else(|| unterminated(start))?);
+            tok = Tok::Hex(unhex(&s).ok_or_else(|| unterminated(start))?, introducer(&mut out, src, start));
         } else if (c == 'q' || c == 'Q') && b.get(i + 1) == Some(&b'\'') && i + 2 < b.len() {
             let open = src[i + 2..].chars().next().unwrap_or('\'');
             let close = match open {

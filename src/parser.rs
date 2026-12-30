@@ -396,9 +396,9 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 Ok(Ex::Str(s, cs))
             }
-            Tok::Hex(b) => {
+            Tok::Hex(b, cs) => {
                 self.pos += 1;
-                Ok(Ex::Hex(b))
+                Ok(Ex::Hex(b, cs))
             }
             Tok::Sym("?") => {
                 self.pos += 1;

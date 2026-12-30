@@ -713,7 +713,7 @@ fn table() -> &'static [FuncDef] {
             // ---- texto ----
             def!("UPPER", 1, 1, V, t_case, |c, a| out(c, case(c, &a[0], true))),
             def!("LOWER", 1, 1, V, t_case, |c, a| out(c, case(c, &a[0], false))),
-            def!("CHAR_LENGTH", 1, 1, V, t_long, |c, a| Ok(int(match &a[0] { Value::Bytes(b) => b.len(), v => txt(c, v).chars().count() } as i64))),
+            def!("CHAR_LENGTH", 1, 1, V, |a| if a[0].is_blob() { INT64 } else { LONG }, |c, a| Ok(int(match &a[0] { Value::Bytes(b) => b.len(), v => txt(c, v).chars().count() } as i64))),
             def!("OCTET_LENGTH", 1, 1, V, |a| if a[0].is_blob() { INT64 } else { LONG }, |c, a| Ok(int(raw(c, 0, &a[0]).len() as i64))),
             def!("BIT_LENGTH", 1, 1, V, t_long, |c, a| Ok(int(raw(c, 0, &a[0]).len() as i64 * 8))),
             def!("SUBSTRING", 2, 3, L, |a| {

@@ -1,0 +1,147 @@
+Rolling back work.
+
+Y                    
+==================== 
+três                
+
+
+Y                    
+==================== 
+três                
+
+
+Y                    
+==================== 
+três                
+
+
+Y                    
+==================== 
+<null>               
+
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544517 : exception 1
+335544382 : EX1
+335545016 : falhou aqui
+335544842 : At procedure 'ER' line: 1, col: 51
+Statement : execute procedure er(1)
+Data source : Firebird::HOST:golden_extprm_x.fdb
+-At block line: 1, col: 24
+After line 19 in file /tmp/extprm.sql
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544517 : exception 1
+335544382 : EX1
+335544382 : falhou @1
+335544842 : At procedure 'ER' line: 1, col: 95
+Statement : execute procedure er(2)
+Data source : Firebird::HOST:golden_extprm_x.fdb
+-At block line: 1, col: 24
+After line 20 in file /tmp/extprm.sql
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544517 : exception 2
+335544382 : EX2
+335544382 : texto dado
+335544842 : At procedure 'ER' line: 1, col: 124
+Statement : execute procedure er(3)
+Data source : Firebird::HOST:golden_extprm_x.fdb
+-At block line: 1, col: 24
+After line 21 in file /tmp/extprm.sql
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544517 : exception 2
+335544382 : EX2
+335544382 : sem parametro
+335544842 : At procedure 'ER' line: 1, col: 166
+Statement : execute procedure er(4)
+Data source : Firebird::HOST:golden_extprm_x.fdb
+-At block line: 1, col: 24
+After line 22 in file /tmp/extprm.sql
+
+A         
+========= 
+1         
+
+
+A                               B                               C                               
+=============================== =============================== =============================== 
+SYSDBA                          NONE                            TCPv4                           
+
+
+A                               
+=============================== 
+Statement failed, SQLSTATE = 42000
+Input parameter 'FALTA' have no value set
+-At block line: 1, col: 47
+After line 25 in file /tmp/extprm.sql
+
+A                               
+=============================== 
+Statement failed, SQLSTATE = 42000
+Input parameter 'Y' is not used in SQL query text
+-At block line: 1, col: 47
+After line 26 in file /tmp/extprm.sql
+
+A                               
+=============================== 
+Statement failed, SQLSTATE = 42000
+Execute statement preprocess SQL error
+-Unclosed comment found near '/* :nada'
+-At block line: 1, col: 47
+After line 27 in file /tmp/extprm.sql
+
+A                               
+=============================== 
+7                               
+
+Statement failed, SQLSTATE = 22001
+arithmetic exception, numeric overflow, or string truncation
+-string right truncation
+-expected length 20, actual 34
+-At block line: 1, col: 24
+After line 29 in file /tmp/extprm.sql
+Statement failed, SQLSTATE = 22018
+conversion error from string "abc"
+-At block line: 1, col: 24
+After line 30 in file /tmp/extprm.sql
+
+           A B                    
+============ ==================== 
+           1 <null>               
+
+
+           A B                    
+============ ==================== 
+           1 z                    
+           3 z                    
+
+Statement failed, SQLSTATE = 42000
+Output parameters mismatch
+-At block line: 1, col: 24
+After line 33 in file /tmp/extprm.sql
+
+           A 
+============ 
+      <null> 
+
+
+           A 
+============ 
+Statement failed, SQLSTATE = 42000
+Output parameters mismatch
+-At block line: 1, col: 40
+After line 35 in file /tmp/extprm.sql
+
+           A 
+============ 
+Statement failed, SQLSTATE = 42000
+Output parameters mismatch
+-At block line: 1, col: 40
+After line 36 in file /tmp/extprm.sql
+
+A                                                  
+================================================== 
+335544926 42000 -901                               
+

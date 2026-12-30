@@ -120,6 +120,8 @@ pub struct Att {
     pub cur_tx: Cell<u64>,
     pub cancel: Arc<AtomicBool>,
     pub deadline: Cell<Option<Instant>>,
+    /// O prazo é da instrução, e não o padrão da conexão.
+    pub own_timeout: Cell<bool>,
     pub stmt_timeout: Cell<u32>,
     pub idle_timeout: Cell<u32>,
     pub depth: Cell<u32>,
@@ -135,6 +137,10 @@ pub struct Att {
     pub binds: RefCell<BTreeMap<String, String>>,
     /// Evita disparar gatilhos de conexão recursivamente e permite desligá-los.
     pub no_triggers: Cell<bool>,
+    /// Servidor que atende a conexão, por onde se chega a outros bancos.
+    pub server: RefCell<std::sync::Weak<crate::server::Server>>,
+    /// Conexões abertas por EXECUTE STATEMENT ... ON EXTERNAL.
+    pub ext: crate::external::ExtConns,
 }
 
 impl Att {
@@ -146,9 +152,9 @@ impl Att {
             db, id, user: user.into(), role: RefCell::new("NONE".into()), login_role: role.into(), admin: Cell::new(false), cs: Cell::new(cs),
             tz: Cell::new(dt::system_zone()), orig_tz: dt::system_zone(), now: Cell::new(now), started: now, cat: RefCell::new(cat),
             ctx_session: RefCell::default(), ctx_tx: RefCell::default(), gtt: RefCell::default(), cur_tx: Cell::new(0),
-            cancel: Arc::new(AtomicBool::new(false)), deadline: Cell::new(None), stmt_timeout: Cell::new(0), idle_timeout: Cell::new(0),
+            cancel: Arc::new(AtomicBool::new(false)), deadline: Cell::new(None), own_timeout: Cell::new(false), stmt_timeout: Cell::new(0), idle_timeout: Cell::new(0),
             depth: Cell::new(0), units: RefCell::default(), rels: RefCell::default(), similar: RefCell::default(), events: RefCell::default(),
-            named: RefCell::default(), client, sec, binds: RefCell::default(), no_triggers: Cell::new(false),
+            named: RefCell::default(), client, sec, binds: RefCell::default(), no_triggers: Cell::new(false), server: RefCell::default(), ext: RefCell::default(),
         }
     }
     /// Conexão interna para avaliar expressões de índices.
@@ -183,7 +189,7 @@ impl Att {
         }
         if self.deadline.get().is_some_and(|d| Instant::now() >= d) {
             self.deadline.set(None);
-            return Err(gds("cancelled").gds("att_stmt_timeout"));
+            return Err(gds("cancelled").gds(if self.own_timeout.get() { "req_stmt_timeout" } else { "att_stmt_timeout" }));
         }
         Ok(())
     }

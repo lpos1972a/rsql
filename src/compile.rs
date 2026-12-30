@@ -121,6 +121,9 @@ pub struct Compiler<'a> {
     /// Rotina em nome da qual os privilégios são verificados.
     pub grantee: Option<(ObjKind, String)>,
     pub literal_cs: u8,
+    /// Charset dos tipos de texto declarados sem um: o do banco no que fica guardado, o da
+    /// conexão nos comandos avulsos.
+    default_cs: u8,
     /// Linha e coluna de `src` no comando original.
     pub base: (u32, u32),
 }
@@ -132,7 +135,7 @@ const fn d(ty: Ty) -> Desc {
 pub fn ex_children(e: &Ex) -> Vec<&Ex> {
     use Ex::*;
     match e {
-        Null | Num(_) | Str(..) | Hex(_) | Bool(_) | Date(_) | Time(_) | Timestamp(_) | Param(_) | Name(_) | Var(_) | NextVal(_)
+        Null | Num(_) | Str(..) | Hex(..) | Bool(_) | Date(_) | Time(_) | Timestamp(_) | Param(_) | Name(_) | Var(_) | NextVal(_)
         | Exists(_) | Singular(_) | Sub(_) => vec![],
         Elem(a, v) => std::iter::once(&**a).chain(v).collect(),
         Neg(a) | Not(a) | IsNull(a) | InSub(a, _) | Quant(_, _, a, _) | Cast(a, ..) | Collate(a, _) | GenId(_, a) => vec![a],
@@ -200,6 +203,11 @@ pub fn numeric_type(p: u8, dec: bool) -> Ty {
         10..=18 => Ty::Int64,
         _ => Ty::Int128,
     }
+}
+
+/// Expressão só de parâmetros ainda sem tipo.
+fn untyped(x: &Typed) -> bool {
+    x.1.ty == Ty::Null && !matches!(x.0, Expr::Const(_))
 }
 
 /// Tipo comum de um conjunto de expressões.
@@ -272,8 +280,16 @@ impl<'a> Compiler<'a> {
     pub fn new(att: &'a Att, cat: Arc<Catalog>, src: &'a str) -> Self {
         Compiler {
             att, cat, src, nslots: 0, params: vec![], array_params: HashMap::new(), named: None, scopes: vec![], vars: vec![], locals: HashMap::new(),
-            ctes: vec![], cursors: HashMap::new(), check: true, grantee: None, literal_cs: att.cs.get(), base: (1, 1),
+            ctes: vec![], cursors: HashMap::new(), check: true, grantee: None, literal_cs: att.cs.get(), default_cs: att.cs.get(), base: (1, 1),
         }
+    }
+    /// Para textos guardados no catálogo, que são UTF-8 e não dependem da conexão.
+    pub fn stored(mut self) -> Self {
+        self.stored_text();
+        self
+    }
+    fn stored_text(&mut self) -> (u8, u8) {
+        (std::mem::replace(&mut self.literal_cs, charset::UTF8), std::mem::replace(&mut self.default_cs, self.cat.charset))
     }
     pub fn slot(&mut self) -> Slot {
         self.nslots += 1;
@@ -309,7 +325,7 @@ impl<'a> Compiler<'a> {
         let cs_of = |c: &Option<String>| -> Res<u8> {
             match c {
                 Some(n) => charset::by_name(n).ok_or_else(|| dsql(-204).gds("dsql_datatype_err").gds("charset_not_found").s(n)),
-                None => Ok(self.cat.charset),
+                None => Ok(self.default_cs),
             }
         };
         let mut dom = None;
@@ -566,7 +582,13 @@ impl<'a> Compiler<'a> {
                 let v = if c == charset::OCTETS { Value::Bytes(s.chars().map(|c| c as u8).collect()) } else { str_val(s) };
                 (Expr::Const(v), Desc::chars(n, c).not_null())
             }
-            Ex::Hex(b) => (Expr::Const(Value::Bytes(b.clone().into())), Desc::chars(b.len() as u32, charset::OCTETS).not_null()),
+            Ex::Hex(b, Some(n)) => {
+                let c = charset::by_name(n).ok_or_else(|| dsql(-204).gds("charset_not_found").s(n))?;
+                let v = if c == charset::OCTETS { Value::Bytes(b.clone().into()) } else { str_val(charset::decode(c, b).ok_or_else(|| gds("malformed_string"))?) };
+                let n = if let Value::Str(s) = &v { s.chars().count() } else { b.len() };
+                (Expr::Const(v), Desc::chars(n as u32, c).not_null())
+            }
+            Ex::Hex(b, None) => (Expr::Const(Value::Bytes(b.clone().into())), Desc::chars(b.len() as u32, charset::OCTETS).not_null()),
             Ex::Bool(b) => (Expr::Const(Value::Bool(*b)), d(Ty::Bool).not_null()),
             Ex::Date(s) => self.dt_literal(s, &[Ty::Date])?,
             Ex::Time(s) => self.dt_literal(s, &[Ty::Time, Ty::TimeTz])?,
@@ -637,10 +659,10 @@ impl<'a> Compiler<'a> {
                 (Expr::Not(Box::new(x)), d(Ty::Bool).null_if(t.nullable))
             }
             Ex::IsNull(a) => (Expr::IsNull(Box::new(self.scalar(a)?.0)), d(Ty::Bool).not_null()),
-            Ex::Bin(op, a, b) => self.binary(*op, a, b)?,
+            Ex::Bin(op, a, b) => self.binary(*op, a, b, hint)?,
             Ex::Between(a, l, h) => {
-                let lo = self.binary(BinOp::Ge, a, l)?;
-                let hi = self.binary(BinOp::Le, a, h)?;
+                let lo = self.binary(BinOp::Ge, a, l, None)?;
+                let hi = self.binary(BinOp::Le, a, h, None)?;
                 (Expr::And(Box::new(lo.0), Box::new(hi.0)), d(Ty::Bool).null_if(lo.1.nullable || hi.1.nullable))
             }
             Ex::Like(a, p, esc) => self.matching(Match::Like, a, p, esc.as_deref())?,
@@ -653,7 +675,7 @@ impl<'a> Compiler<'a> {
                 for i in l {
                     items.push(self.ex(i, Some(&x.1))?);
                 }
-                let x = if matches!(x.0, Expr::Param(_)) && x.1.ty == Ty::Null { self.ex(a, items.first().map(|i| &i.1))? } else { x };
+                let x = if untyped(&x) { self.ex(a, items.first().map(|i| &i.1))? } else { x };
                 let nullable = x.1.nullable || items.iter().any(|i| i.1.nullable);
                 // Todos os itens comparáveis diretamente: lista simples; senão, cadeia de ORs.
                 let mut pairs = vec![];
@@ -699,7 +721,7 @@ impl<'a> Compiler<'a> {
                 let h = h.or(hint.copied());
                 for (c, v) in whens {
                     conds.push(match op {
-                        Some(o) => self.binary(BinOp::Eq, o, c)?.0,
+                        Some(o) => self.binary(BinOp::Eq, o, c, None)?.0,
                         None => self.cond(c)?,
                     });
                     vals.push(self.ex(v, h.as_ref())?);
@@ -905,14 +927,20 @@ impl<'a> Compiler<'a> {
     }
 
     /// Compila um par em que qualquer lado pode ser `?`.
-    fn pair(&mut self, a: &Ex, b: &Ex) -> Res<(Typed, Typed)> {
+    fn pair(&mut self, a: &Ex, b: &Ex, hint: Option<&Desc>) -> Res<(Typed, Typed)> {
         let x = self.ex(a, None)?;
         let y = self.ex(b, Some(&x.1))?;
-        let x = if x.1.ty == Ty::Null && matches!(x.0, Expr::Param(_)) { self.ex(a, Some(&y.1))? } else { x };
-        Ok((x, y))
+        if !untyped(&x) {
+            return Ok((x, y));
+        }
+        // Os dois lados sem tipo, como em `coluna = ? + ?`, recebem o do contexto.
+        match hint.filter(|_| untyped(&y)) {
+            Some(h) => Ok((self.ex(a, Some(h))?, self.ex(b, Some(h))?)),
+            None => Ok((self.ex(a, Some(&y.1))?, y)),
+        }
     }
 
-    fn binary(&mut self, op: BinOp, a: &Ex, b: &Ex) -> Res<Typed> {
+    fn binary(&mut self, op: BinOp, a: &Ex, b: &Ex, hint: Option<&Desc>) -> Res<Typed> {
         match op {
             BinOp::And | BinOp::Or => {
                 let (x, y) = (self.ex(a, Some(&d(Ty::Bool)))?, self.ex(b, Some(&d(Ty::Bool)))?);
@@ -927,7 +955,8 @@ impl<'a> Compiler<'a> {
             }
             _ => {}
         }
-        let (x, y) = self.pair(a, b)?;
+        let hint = hint.filter(|h| !h.is_array() && !h.is_blob() && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Concat));
+        let (x, y) = self.pair(a, b, hint)?;
         let nullable = x.1.nullable || y.1.nullable;
         match op {
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Same => {
@@ -1043,7 +1072,10 @@ impl<'a> Compiler<'a> {
                 (Some(a), _) => self.to(a, &p.desc)?,
                 (None, Some(t)) => {
                     let a = crate::parser::parse_expr(t)?;
-                    self.to(&a, &p.desc)?
+                    let cs = self.stored_text();
+                    let r = self.to(&a, &p.desc);
+                    (self.literal_cs, self.default_cs) = cs;
+                    r?
                 }
                 _ => Expr::Const(Value::Null),
             });
@@ -1190,7 +1222,7 @@ impl<'a> Compiler<'a> {
                 (Expr::Coalesce(e), t.null_if(nullable))
             }
             ("NULLIF", [x, y]) => {
-                let c = self.binary(BinOp::Eq, x, y)?.0;
+                let c = self.binary(BinOp::Eq, x, y, None)?.0;
                 let v = self.scalar(x)?;
                 (Expr::Case(vec![(c, Expr::Const(Value::Null))], Box::new(v.0)), v.1.null_if(true))
             }
@@ -1850,7 +1882,7 @@ impl<'a> Compiler<'a> {
                 }
                 if c == "RDB$DB_KEY" { "DB_KEY".into() } else { o.name.clone() }
             }
-            Ex::Null | Ex::Num(_) | Ex::Str(..) | Ex::Hex(_) | Ex::Bool(_) | Ex::Date(_) | Ex::Time(_) | Ex::Timestamp(_) => "CONSTANT".into(),
+            Ex::Null | Ex::Num(_) | Ex::Str(..) | Ex::Hex(..) | Ex::Bool(_) | Ex::Date(_) | Ex::Time(_) | Ex::Timestamp(_) => "CONSTANT".into(),
             Ex::Bin(op, ..) => match op {
                 BinOp::Add => "ADD",
                 BinOp::Sub => "SUBTRACT",
@@ -1953,7 +1985,9 @@ impl<'a> Compiler<'a> {
         let vars = std::mem::take(&mut self.vars);
         let named = self.named.take();
         let chk = std::mem::replace(&mut self.check, false);
+        let cs = self.stored_text();
         let r = f(self);
+        (self.literal_cs, self.default_cs) = cs;
         self.scopes = save;
         self.vars = vars;
         self.named = named;
@@ -2087,7 +2121,9 @@ impl<'a> Compiler<'a> {
             let scopes = std::mem::take(&mut self.scopes);
             let ctes = std::mem::take(&mut self.ctes);
             let vars = std::mem::take(&mut self.vars);
+            let cs = self.stored_text();
             let r = self.derived(&q, alias, &[]);
+            (self.literal_cs, self.default_cs) = cs;
             self.check = chk;
             self.scopes = scopes;
             self.ctes = ctes;
@@ -2480,6 +2516,8 @@ fn arith_type(op: BinOp, x: Typed, y: Typed) -> Res<Typed> {
         };
         Desc { sub, precision: if big { 38 } else { 18 }, ..Desc::scaled(if big { Ty::Int128 } else { Ty::Int64 }, scale) }
     };
+    // Só parâmetros sem tipo: quem usa a expressão ainda pode dar um.
+    let known = if untyped(&x) && untyped(&y) { d(Ty::Null) } else { t };
     let (p, q) = bx(x, y);
-    Ok((Expr::Arith(o, p, q, t), t.null_if(nullable)))
+    Ok((Expr::Arith(o, p, q, t), known.null_if(nullable)))
 }

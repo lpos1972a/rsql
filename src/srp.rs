@@ -43,6 +43,23 @@ pub fn verifier(user: &str, password: &str, salt: &str) -> String {
     g().modpow(&x, &n()).to_str_radix(16)
 }
 
+/// Prova de que os dois lados chegaram à mesma chave.
+fn evidence(plugin: &str, user: &str, salt: &[u8], a: &BigUint, b: &BigUint, key: &[u8]) -> Option<Vec<u8>> {
+    let n = n();
+    let n1 = BigUint::from_bytes_be(&sha(&[&bytes(&n)]));
+    let n2 = BigUint::from_bytes_be(&sha(&[&bytes(&g())]));
+    let user = bytes(&BigUint::from_bytes_be(&sha(&[user.as_bytes()])));
+    let parts = [&bytes(&n1.modpow(&n2, &n))[..], &user, salt, &bytes(a), &bytes(b), key].concat();
+    Some(match plugin {
+        "Srp" => Sha1::digest(&parts).to_vec(),
+        "Srp224" => Sha224::digest(&parts).to_vec(),
+        "Srp256" => Sha256::digest(&parts).to_vec(),
+        "Srp384" => Sha384::digest(&parts).to_vec(),
+        "Srp512" => Sha512::digest(&parts).to_vec(),
+        _ => return None,
+    })
+}
+
 /// Lado servidor de uma autenticação.
 pub struct Server {
     user: String,
@@ -78,29 +95,67 @@ impl Server {
         let u = BigUint::from_bytes_be(&sha(&[&bytes(&a), &bytes(&self.pubkey)]));
         let s = ((&a * self.v.modpow(&u, &n)) % &n).modpow(&self.b, &n);
         let key = sha(&[&bytes(&s)]);
-        let n1 = BigUint::from_bytes_be(&sha(&[&bytes(&n)]));
-        let n2 = BigUint::from_bytes_be(&sha(&[&bytes(&g())]));
-        let parts = [
-            bytes(&n1.modpow(&n2, &n)),
-            bytes(&BigUint::from_bytes_be(&sha(&[self.user.as_bytes()]))),
-            self.salt.as_bytes().to_vec(),
-            bytes(&a),
-            bytes(&self.pubkey),
-            key.clone(),
-        ]
-        .concat();
-        let m = match plugin {
-            "Srp" => Sha1::digest(&parts).to_vec(),
-            "Srp224" => Sha224::digest(&parts).to_vec(),
-            "Srp256" => Sha256::digest(&parts).to_vec(),
-            "Srp384" => Sha384::digest(&parts).to_vec(),
-            "Srp512" => Sha512::digest(&parts).to_vec(),
-            _ => return None,
-        };
+        let m = evidence(plugin, &self.user, self.salt.as_bytes(), &a, &self.pubkey, &key)?;
         let got = num(proof.trim());
         // Comparação sem saída antecipada.
         let (x, y) = (BigUint::from_bytes_be(&m).to_bytes_be(), got.to_bytes_be());
         let diff = x.len() ^ y.len() | x.iter().zip(&y).fold(0usize, |d, (p, q)| d | (p ^ q) as usize);
         (diff == 0).then_some(key)
+    }
+}
+
+/// Lado cliente de uma autenticação.
+pub struct Client {
+    a: BigUint,
+    pubkey: BigUint,
+}
+impl Default for Client {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Client {
+    pub fn new() -> Client {
+        let a = BigUint::from_bytes_be(&random(128)) % n();
+        Client { pubkey: g().modpow(&a, &n()), a }
+    }
+    /// Chave pública em hexadecimal.
+    pub fn public(&self) -> String {
+        self.pubkey.to_str_radix(16).to_uppercase()
+    }
+    /// Prova em hexadecimal e chave de sessão, a partir do desafio do servidor.
+    pub fn proof(&self, plugin: &str, user: &str, password: &str, challenge: &[u8]) -> Option<(String, Vec<u8>)> {
+        let len = u16::from_le_bytes([*challenge.first()?, *challenge.get(1)?]) as usize;
+        let salt = challenge.get(2..2 + len)?;
+        let theirs = BigUint::parse_bytes(challenge.get(4 + len..)?.trim_ascii(), 16)?;
+        let n = n();
+        if &theirs % &n == BigUint::default() {
+            return None;
+        }
+        let u = BigUint::from_bytes_be(&sha(&[&bytes(&self.pubkey), &bytes(&theirs)]));
+        let x = BigUint::from_bytes_be(&sha(&[salt, &sha(&[user.as_bytes(), b":", password.as_bytes()])]));
+        let k = BigUint::parse_bytes(K.as_bytes(), 10)?;
+        let kgx = k * g().modpow(&x, &n) % &n;
+        let s = ((&theirs + &n - kgx) % &n).modpow(&(&self.a + u * x), &n);
+        let key = sha(&[&bytes(&s)]);
+        let m = evidence(plugin, user, salt, &self.pubkey, &theirs, &key)?;
+        Some((BigUint::from_bytes_be(&m).to_str_radix(16).to_uppercase(), key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn both_sides() {
+        let v = verifier("ANA", "segredo", "ABCD");
+        for p in PLUGINS {
+            let (c, s) = (Client::new(), Server::new("ANA", "ABCD", &v));
+            let (m, k) = c.proof(p, "ANA", "segredo", &s.challenge()).unwrap();
+            assert_eq!(s.verify(p, &c.public(), &m), Some(k));
+            let (m, _) = c.proof(p, "ANA", "outra", &s.challenge()).unwrap();
+            assert_eq!(s.verify(p, &c.public(), &m), None);
+        }
+        assert!(Client::new().proof("Srp", "A", "b", &[9, 0, 1]).is_none());
     }
 }

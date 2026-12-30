@@ -15,6 +15,7 @@ pub mod dml;
 pub mod error;
 pub mod events;
 pub mod exec;
+pub mod external;
 pub mod funcs;
 pub mod lexer;
 pub mod optimizer;

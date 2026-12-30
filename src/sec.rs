@@ -141,6 +141,12 @@ impl Security {
         })
     }
 
+    /// Confere uma senha, com a mesma espera de um login recusado.
+    pub fn check(&self, user: &str, password: &str) -> bool {
+        let ok = self.get(user).is_some_and(|u| u.active && srp::verifier(user, password, &u.salt) == u.verifier);
+        std::thread::sleep(self.attempt(user, ok));
+        ok
+    }
     /// Registra o resultado de um login e devolve quanto esperar antes de responder.
     pub fn attempt(&self, n: &str, ok: bool) -> std::time::Duration {
         let mut f = self.failures.lock().unwrap_or_else(|e| e.into_inner());

@@ -472,10 +472,9 @@ impl Att {
     }
     fn may_use(&self, r: &str) -> bool {
         let cat = self.catalog();
-        cat.roles.get(r).is_some_and(|x| {
-            self.user == "SYSDBA"
-                || x.owner == self.user
-                || r == "RDB$ADMIN" && self.sec.get(&self.user).is_some_and(|u| u.admin)
+        cat.roles.contains_key(r) && ({
+            // Nem o dono do papel nem SYSDBA o usam sem GRANT.
+            r == "RDB$ADMIN" && (self.user == "SYSDBA" || self.sec.get(&self.user).is_some_and(|u| u.admin))
                 || cat.grants.iter().any(|g| g.privilege == 'M' && g.object == r && (g.grantee == self.user || g.grantee == "PUBLIC"))
         })
     }
@@ -548,17 +547,20 @@ impl Att {
     }
     pub fn commit(&self, tx: &Arc<Tx>) -> Res<()> {
         self.tx_triggers(tx, &TrigEvents::TxCommit)?;
+        self.end_external(tx.id, true)?;
         tx.commit()?;
         self.after_commit(tx, true);
         Ok(())
     }
     pub fn rollback(&self, tx: &Arc<Tx>) {
         let _ = self.tx_triggers(tx, &TrigEvents::TxRollback);
+        let _ = self.end_external(tx.id, false);
         tx.rollback();
         self.after_commit(tx, false);
     }
     /// COMMIT/ROLLBACK RETAIN: nova transação com o mesmo contexto.
     pub fn retain(&self, tx: &Arc<Tx>, commit: bool) -> Res<Arc<Tx>> {
+        self.end_external(tx.id, commit)?;
         let vars = self.ctx_tx.borrow().get(&tx.id).cloned();
         let temps: Vec<_> = self.gtt.borrow().iter().filter(|(k, _)| k.0 == tx.id).map(|(k, t)| (k.1, t.clone())).collect();
         if commit {

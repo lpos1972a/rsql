@@ -1,0 +1,327 @@
+
+           X 
+============ 
+           1 
+
+
+           X Y                               Z                 B 
+============ ==================== ============ ================= 
+           1 um                           1.50 BLOB 
+==============================================================================
+B:  
+texto um
+==============================================================================
+           2 dois                        -2.50            <null> 
+           3 três                      <null>            <null> 
+
+
+          D                        TS      BO                       F                                             I                                         DF C                ID 
+=========== ========================= ======= ======================= ============================================= ========================================== ====== ============ 
+2020-01-02  2020-01-02 BLOB :05.6780  <true>        1.250000000000000       170141183460469231731687303715884105727                                 1.23456789 ab                1 
+     <null>                    <null> <null>                   <null>                                        <null>                                     <null> <null>            2 
+     <null>                    <null> <null>                   <null>                                        <null>                                     <null> <null>            3 
+
+
+Y                    
+==================== 
+dois                 
+dois                 
+
+
+           Y 
+============ 
+           0 
+
+
+           Y 
+============ 
+           4 
+
+
+           Y 
+============ 
+           3 
+
+
+           Y 
+============ 
+           4 
+
+
+           Y 
+============ 
+           5 
+
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_prepare :
+335544569 : Dynamic SQL Error
+335544436 : SQL error code = -206
+335544578 : Column unknown
+335544382 : FOO
+336397208 : At line 1, column 8
+Statement : select foo from r
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 43
+After line 37 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_fetch :
+335544652 : multiple rows in singleton select
+Statement : select id from r
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 43
+After line 38 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Output parameters mismatch
+-At block line: 1, col: 43
+After line 39 in file /tmp/ext.sql
+
+           Y 
+============ 
+           5 
+
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 22018
+conversion error from string "um"
+-At block line: 1, col: 43
+After line 41 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Execute statement error at attach :
+335544472 : Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 43
+After line 42 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Execute statement error at attach :
+335544721 : Unable to complete network request to host "127.0.0.1".
+335544722 : Failed to establish a connection.
+Data source : Firebird::127.0.0.1/9:x
+-At block line: 1, col: 43
+After line 43 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+External Data Source provider 'Foo' not found
+-At block line: 1, col: 43
+After line 44 in file /tmp/ext.sql
+
+           Y 
+============ 
+           1 
+
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544517 : exception 1
+335544382 : EX1
+335545016 : falhou aqui
+335544842 : At procedure 'ER' line: 1, col: 30
+Statement : execute procedure er
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 24
+After line 46 in file /tmp/ext.sql
+
+           G S                 C 
+============ ====== ============ 
+   335544926 42000          -901 
+
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544665 : violation of PRIMARY or UNIQUE KEY constraint "INTEG_2" on table "R"
+335545072 : Problematic key value is ("ID" = 1)
+Statement : insert into r(id) values(1)
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 24
+After line 48 in file /tmp/ext.sql
+
+           G S                 C 
+============ ====== ============ 
+   335544926 42000          -901 
+
+
+           Y 
+============ 
+           1 
+
+
+           Y Z          
+============ ========== 
+           1 v1         
+           2 v2         
+           3 v3         
+
+
+           Y 
+============ 
+           2 
+
+
+Y                              Z                              
+============================== ============================== 
+SYSDBA                         NONE                           
+
+
+Y                              Z                              
+============================== ============================== 
+Statement failed, SQLSTATE = 42000
+Execute statement error at attach :
+335544472 : Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 62
+After line 54 in file /tmp/ext.sql
+
+Y                              Z                              
+============================== ============================== 
+Statement failed, SQLSTATE = 42000
+Execute statement error at attach :
+335544472 : Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+Data source : Firebird::HOST:golden_ext.fdb
+-At block line: 1, col: 62
+After line 55 in file /tmp/ext.sql
+
+Y                              Z                              
+============================== ============================== 
+SYSDBA                         NONE                           
+
+
+Y                              Z                              
+============================== ============================== 
+SYSDBA                         NONE                           
+
+
+Y                              Z                              
+============================== ============================== 
+Statement failed, SQLSTATE = 28000
+Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+-At block line: 1, col: 62
+After line 58 in file /tmp/ext.sql
+
+Y                              Z                              
+============================== ============================== 
+Statement failed, SQLSTATE = 28000
+Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+-At block line: 1, col: 62
+After line 59 in file /tmp/ext.sql
+
+Y                              Z                              
+============================== ============================== 
+Statement failed, SQLSTATE = 28000
+Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+-At block line: 1, col: 62
+After line 60 in file /tmp/ext.sql
+
+Y                              Z                              
+============================== ============================== 
+SYSDBA                         NONE                           
+
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_prepare :
+335544986 : Explicit transaction control is not allowed
+Statement : commit
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 24
+After line 62 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Input parameters mismatch
+-At block line: 1, col: 43
+After line 66 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Input parameter 'B' is not used in SQL query text
+-At block line: 1, col: 43
+After line 67 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Input parameter 'B' is not used in SQL query text
+-At block line: 1, col: 43
+After line 68 in file /tmp/ext.sql
+
+           Y 
+============ 
+           1 
+
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Execute statement preprocess SQL error
+-Parameter name expected
+-At block line: 1, col: 43
+After line 70 in file /tmp/ext.sql
+
+           Y 
+============ 
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_prepare :
+335544569 : Dynamic SQL Error
+335544436 : SQL error code = -104
+335544851 : Unexpected end of command - line 1, column 1
+Statement : 
+Data source : Firebird::HOST:golden_ext_x.fdb
+-At block line: 1, col: 43
+After line 71 in file /tmp/ext.sql
+
+           Y 
+============ 
+           1 
+
+Statement failed, SQLSTATE = 42000
+SQL error code = -637
+-duplicate specification of EXTERNAL DATA SOURCE - not supported
+After line 73 in file /tmp/ext.sql
+
+           Y 
+============ 
+           1 
+
+Statement failed, SQLSTATE = 42000
+SQL error code = -637
+-duplicate specification of TRANSACTION - not supported
+After line 75 in file /tmp/ext.sql
+
+           Y 
+============ 
+           1 
+          -3 
+           3 
+          11 
+          12 
+
+
+           Y 
+============ 
+           1 
+
+
+           Y 
+============ 
+           1 
+
+
+                COUNT 
+===================== 
+                    6 
+

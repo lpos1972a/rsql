@@ -87,6 +87,41 @@ impl Server {
             }
         }
     }
+    /// Conexão deste servidor consigo mesmo, já autenticada como `user`.
+    pub fn inner(self: &Arc<Server>, user: &str, from: &Client) -> io::Result<TcpStream> {
+        if self.conns.load(AO::Relaxed) >= MAX_CONNECTIONS {
+            return Err(io::Error::other("too many connections"));
+        }
+        let l = TcpListener::bind(("127.0.0.1", 0))?;
+        let a = TcpStream::connect(l.local_addr()?)?;
+        // Só serve o par criado aqui: outro processo pode ter chegado antes à porta.
+        let b = loop {
+            let (b, peer) = l.accept()?;
+            if peer == a.local_addr()? {
+                break b;
+            }
+        };
+        let (me, login) = (self.clone(), Login { user: user.into(), proto: 16, client: from.clone() });
+        self.conns.fetch_add(1, AO::Relaxed);
+        let r = std::thread::Builder::new().name("external".into()).stack_size(STACK).spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> io::Result<()> {
+                b.set_nodelay(true)?;
+                let mut r = In::new(b.try_clone()?);
+                r.limit = 512 << 20;
+                serve_client(&me, login, r, Sender { s: b.try_clone()?, cipher: None, deflate: None }, b)
+            }));
+            me.conns.fetch_sub(1, AO::Relaxed);
+        });
+        if let Err(e) = r {
+            self.conns.fetch_sub(1, AO::Relaxed);
+            return Err(e);
+        }
+        Ok(a)
+    }
+    /// O nome se refere a esse arquivo?
+    pub fn same(&self, name: &str, path: &Path) -> bool {
+        self.path(name).is_ok_and(|p| p == path)
+    }
     /// Grava instantâneos de todos os bancos abertos.
     pub fn shutdown(&self) {
         for o in lock(&self.dbs).values() {
@@ -752,6 +787,8 @@ impl Conn {
             Packet::PrepareTx(h, desc) => {
                 let tx = self.tx(h)?;
                 self.close_cursors(&tx);
+                // O que foi feito em outros bancos não participa da segunda fase.
+                self.att()?.end_external(tx.id, true)?;
                 tx.prepare(&desc)?;
                 ok(0)
             }
@@ -1138,6 +1175,7 @@ impl Conn {
             client.os_user = u;
         }
         let mut a = Att::new(db.clone(), &self.login.user, &text(60).unwrap_or_default(), cs, client, self.srv.sec.clone());
+        *a.server.borrow_mut() = Arc::downgrade(&self.srv);
         if num(72).unwrap_or(0) != 0 {
             a.no_triggers.set(true);
         }
@@ -1224,6 +1262,15 @@ impl Conn {
     fn sql_text(&self, b: &[u8]) -> Res<String> {
         let cs = self.att()?.cs.get();
         let b = b.strip_suffix(&[0]).unwrap_or(b);
+        // Uma conexão sem charset manda bytes. O texto guardado no catálogo é UTF-8, então um
+        // comando de definição que já esteja em UTF-8 é lido assim.
+        if cs == 0 && !b.is_ascii() {
+            let w = b.trim_ascii_start();
+            let ddl = ["CREATE", "ALTER", "RECREATE", "COMMENT"].iter().any(|k| w.get(..k.len()).is_some_and(|h| h.eq_ignore_ascii_case(k.as_bytes())));
+            if let (true, Ok(s)) = (ddl, std::str::from_utf8(b)) {
+                return Ok(s.into());
+            }
+        }
         charset::decode(cs, b).ok_or_else(|| gds("malformed_string"))
     }
 
@@ -1334,7 +1381,14 @@ impl Conn {
             let v = match v {
                 Value::Bytes(b) => {
                     // OCTETS permanece binário; o resto está no charset da conexão.
-                    let c = if f.cs == charset::OCTETS && want.get(i).is_none_or(|w| w.is_text() || w.is_blob()) || want.get(i).is_some_and(|w| w.is_text() && w.cs == charset::OCTETS) { charset::OCTETS } else { cs };
+                    let c = if f.cs == charset::OCTETS && want.get(i).is_none_or(|w| w.is_text() || w.is_blob()) || want.get(i).is_some_and(|w| w.is_text() && w.cs == charset::OCTETS) {
+                        charset::OCTETS
+                    } else if cs == 0 {
+                        // Conexão sem charset: os bytes já estão no da mensagem ou no do destino.
+                        if f.cs > charset::ASCII { f.cs } else { want.get(i).filter(|w| w.is_text()).map_or(0, |w| w.cs) }
+                    } else {
+                        cs
+                    };
                     d.cs = c;
                     if c == charset::OCTETS {
                         out.push((Value::Bytes(b), d));
@@ -1715,9 +1769,11 @@ impl Conn {
             let own = if x.timeout > 0 { x.timeout } else { self.stmts[&id].timeout };
             if own > 0 {
                 a.stmt_timeout.set(own);
+                a.own_timeout.set(true);
             }
             let r = a.execute(&mut p2, &tx, args);
             a.stmt_timeout.set(keep);
+            a.own_timeout.set(false);
             r
         };
         let mut cur = match r {
@@ -2067,6 +2123,9 @@ impl Conn {
                 132 => b.int(132, 2),
                 137 => b.put(137, &self.login.proto.to_le_bytes()),
                 140 => b.put(140, a.client.crypt.as_bytes()),
+                // Várias instruções e transações, reinício da sessão, consistência de leitura, prazo e
+                // instruções que sobrevivem à transação.
+                141 => b.put(141, &[1, 2, 4, 5, 6, 7]),
                 144 => b.put(144, cat.guid.as_bytes()),
                 147 => b.put(147, a.user.as_bytes()),
                 148 => b.put(148, a.role.borrow().as_bytes()),

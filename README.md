@@ -44,7 +44,7 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 | Escrita | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `UPDATE OR INSERT`, `RETURNING`, `ORDER BY`/`ROWS` em `UPDATE` e `DELETE`, visões atualizáveis |
 | Tipos | inteiros até `INT128`, `NUMERIC(38)`, `DECFLOAT`, `FLOAT`, `DOUBLE`, `BOOLEAN`, datas e horas com e sem fuso, `CHAR`, `VARCHAR`, `BINARY`, `BLOB`, `ARRAY` de até 16 dimensões (fatias pelo protocolo e `coluna[1, 2]` em SQL), domínios, charsets e collations |
 | DDL | tabelas, colunas calculadas e `IDENTITY`, restrições com ações referenciais, índices (descendentes, por expressão, parciais), visões, domínios, sequências, exceções, tabelas temporárias globais, comentários |
-| PSQL | procedures, funções, pacotes, sub-rotinas, `EXECUTE BLOCK`, cursores roláveis, tratamento de exceções, `EXECUTE STATEMENT`, transações autônomas, gatilhos de tabela, de banco e de DDL |
+| PSQL | procedures, funções, pacotes, sub-rotinas, `EXECUTE BLOCK`, cursores roláveis, tratamento de exceções, `EXECUTE STATEMENT` (inclusive `ON EXTERNAL`, `AS USER` e `ROLE`, com outro banco no RSQL ou no Firebird), transações autônomas, gatilhos de tabela, de banco e de DDL |
 | Transações | `SNAPSHOT`, `READ COMMITTED` (três variantes), `WAIT`, `NO WAIT`, `LOCK TIMEOUT`, savepoints, detecção de deadlock, commit em duas fases com recuperação de transações em limbo |
 | Segurança | usuários, papéis (inclusive padrão e aninhados), privilégios por objeto e coluna, `SQL SECURITY`, autenticação SRP (SHA-1 a SHA-512), cifra ChaCha e Arc4 |
 | Rede | protocolos 13 a 18, compressão, cancelamento, tempos limite, lotes, eventos, serviços de usuários, backup, restauração e estatísticas |
@@ -58,7 +58,7 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
   até o commit. Passado o limite de `--tx-memory`, a instrução falha com erro. Também ficam em RAM os grupos de `GROUP BY`,
   as funções de janela, o índice das junções por hash e as tabelas temporárias.
 - **Arrays muito grandes.** Um valor aceita até 16 milhões de elementos, e ler `coluna[i]` carrega o array inteiro na memória.
-- **`EXECUTE STATEMENT ... ON EXTERNAL` e `AS USER`**, tabelas externas, UDR e UDF, filtros de blob.
+- **Tabelas externas, UDR e UDF, filtros de blob.**
 - **Replicação, shadows, cifra do banco em disco, `nbackup` incremental, trace por serviço.**
 - **Funções `ENCRYPT`, `DECRYPT` e `RSA_*`**, e `CAST ... FORMAT`.
 - **Autenticação `Legacy_Auth` e mapeamento de usuários** (`CREATE MAPPING` é aceito e ignorado).
@@ -71,6 +71,8 @@ Diferenças de comportamento conhecidas:
 - `SNAPSHOT TABLE STABILITY` se comporta como `SNAPSHOT`.
 - `REVOKE` de um privilégio inexistente não gera aviso.
 - Só o SYSDBA e administradores criam bancos.
+- `ON EXTERNAL` sempre conversa em UTF-8 com o outro servidor; o Firebird usa o charset de quem chamou. Colunas `ARRAY` não passam por ele.
+- Uma transação comum a dois bancos é confirmada primeiro no externo, sem commit em duas fases, como no Firebird: uma queda entre os dois commits pode deixar só o externo gravado.
 
 ## Armazenamento
 
@@ -102,6 +104,7 @@ ISC_PASSWORD=senha tests/golden.sh 127.0.0.1/3050     # compara com saídas de u
 python3 tests/crash.py target/release/rsqld           # mata o servidor gravando e confere os dados (requer firebirdsql)
 python3 tests/sessions.py 3050 /tmp/s.fdb             # cenários com várias conexões
 python3 tests/arrays.py 3050 /tmp/a.fdb               # colunas ARRAY e fatias pelo protocolo
+python3 tests/external.py 3050 /tmp/x.fdb             # EXECUTE STATEMENT ... ON EXTERNAL com várias conexões
 python3 tests/stress.py 3050                          # gravações, leituras, índices e checkpoints ao mesmo tempo
 ```
 
@@ -109,7 +112,7 @@ Resultados desta versão:
 
 | Verificação | Resultado |
 |---|---|
-| Saída do isql contra o Firebird 5.0.4 (2.384 linhas) | 35 linhas diferentes, em `psql`, `feat`, `priv` e `array` |
+| Saída do isql contra o Firebird 5.0.4 (3.024 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
 | Testes do driver Python `firebirdsql` 1.5.2 | todos passam (2 são pulados pelo próprio driver) |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |
 | Gravações, leituras e troca de índices simultâneas | nenhum resultado parcial |
@@ -125,6 +128,7 @@ Resultados desta versão:
 | `store`, `disk` | transações, versões, log, arquivo do banco, cache e arquivos temporários |
 | `catalog`, `sys` | catálogo e tabelas de sistema |
 | `value`, `decimal`, `datetime`, `charset`, `pattern`, `funcs` | tipos e funções |
+| `external` | cliente de rede e conexões de `EXECUTE STATEMENT ... ON EXTERNAL` |
 | `server`, `wire`, `srp`, `blr`, `events`, `sec` | rede, autenticação, eventos e usuários |
 
 Os dados derivados do Firebird e suas licenças estão descritos em [NOTICE.md](NOTICE.md).

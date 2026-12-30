@@ -37,7 +37,39 @@ pub struct Dyn {
     sql: Expr,
     named: Option<Vec<String>>,
     params: Vec<(Expr, Desc)>,
+    excess: Vec<String>,
     autonomous: bool,
+    /// Banco, usuário, senha e papel, quando algum foi dado.
+    target: Option<[Option<Expr>; 4]>,
+}
+
+/// Resultado de EXECUTE STATEMENT, desta conexão ou de outra.
+enum DynCur {
+    Here(Box<crate::stmt::Cursor>),
+    There(Box<crate::external::RemoteCur>),
+}
+impl DynCur {
+    fn descs(&self) -> Vec<Desc> {
+        match self {
+            DynCur::Here(c) => c.cols().iter().map(|c| c.desc).collect(),
+            DynCur::There(c) => c.descs.clone(),
+        }
+    }
+    fn next(&mut self, att: &Att) -> Res<Option<Vec<Value>>> {
+        match self {
+            DynCur::Here(c) => c.next(att),
+            DynCur::There(c) => c.next(att),
+        }
+    }
+    fn affected(&self) -> u64 {
+        if let DynCur::Here(c) = self { c.affected() } else { 0 }
+    }
+    fn close(self, att: &Att) -> Res<()> {
+        if let DynCur::There(mut c) = self { c.close(att, true) } else { Ok(()) }
+    }
+    fn singleton(&self, att: &Att) -> Error {
+        if let DynCur::There(c) = self { c.singleton(att) } else { gds("sing_select_err") }
+    }
 }
 
 #[derive(Debug)]
@@ -54,7 +86,8 @@ enum Op {
     Call(RoutineRef, Vec<Expr>, Vec<Dest>),
     /// Abre um cursor de laço.
     OpenFor(usize, Arc<SelectC>, Option<Slot>),
-    OpenDyn(usize, Dyn),
+    /// O número de destinos é conferido antes da primeira linha.
+    OpenDyn(usize, Dyn, usize),
     /// Lê a próxima linha ou salta para o fim.
     Next(usize, Vec<Dest>, usize),
     CloseFor(usize),
@@ -377,6 +410,13 @@ impl Gen<'_, '_> {
         self.op(Op::Unguard);
         let mut ends = vec![self.jump(0)];
         self.errs += 1;
+        for w in b.whens.iter().flat_map(|w| &w.0) {
+            if let When::Exception(n) = w {
+                if !self.c.cat.exceptions.contains_key(n) {
+                    return Err(gds("invalid_blr").n(0).gds("xcpnotdef").s(n));
+                }
+            }
+        }
         for (w, s) in &b.whens {
             let at = self.ops.len();
             self.handlers[h].push((w.clone(), at));
@@ -425,8 +465,15 @@ impl Gen<'_, '_> {
     }
 
     fn dynamic(&mut self, x: &ExecStmt) -> Res<Dyn> {
-        if x.external.is_some() || x.user.is_some() || x.password.is_some() || x.role.is_some() {
-            return unsupported("EXECUTE STATEMENT ON EXTERNAL");
+        let mut target = None;
+        let to = [&x.external, &x.user, &x.password, &x.role];
+        if to.iter().any(|e| e.is_some()) {
+            let t = Desc::text(4096, crate::charset::UTF8);
+            let mut v = [const { None }; 4];
+            for (v, e) in v.iter_mut().zip(to) {
+                *v = e.as_ref().map(|e| self.c.to(e, &t)).transpose()?;
+            }
+            target = Some(v);
         }
         let Some(sql) = &x.sql else { return Err(dsql(-104)) };
         let sql = self.c.to(sql, &Desc::new(Ty::Blob(1)).with_cs(crate::charset::UTF8))?;
@@ -440,7 +487,7 @@ impl Gen<'_, '_> {
         for e in &x.params {
             params.push(self.c.scalar(e)?);
         }
-        Ok(Dyn { sql, named, params, autonomous: x.autonomous })
+        Ok(Dyn { sql, named, params, excess: x.excess.clone(), autonomous: x.autonomous, target })
     }
 
     fn for_loop(&mut self, label: &Option<String>, id: usize, into: Vec<Dest>, body: &PStmt) -> Res<()> {
@@ -511,7 +558,7 @@ impl Gen<'_, '_> {
                 let into = self.dests(&exec.into)?;
                 let id = self.ncursors;
                 self.ncursors += 1;
-                self.op(Op::OpenDyn(id, d));
+                self.op(Op::OpenDyn(id, d, into.len()));
                 self.for_loop(label, id, into, body)?;
             }
             PNode::Leave(l) => {
@@ -663,10 +710,9 @@ impl Att {
                 }
                 None => None,
             };
-            let mut c = Compiler::new(self, cat.clone(), &t.text);
+            let mut c = Compiler::new(self, cat.clone(), &t.text).stored();
             c.grantee = Some((kind, name.into()));
             c.base = (t.line, t.col.max(1));
-            c.literal_cs = crate::charset::UTF8;
             let sig = Sig { ins: vec![], outs: vec![], ret: None };
             return compile_unit(&mut c, Spec { kind: Some(kind), name, sig, body: &body, line: t.line, col: t.col, trigger: rel, func: false });
         }
@@ -677,13 +723,12 @@ impl Att {
         let Some(body) = &def.body else {
             return Err(gds(if func { "func_pack_not_implemented" } else { "proc_pack_not_implemented" }).s(&r.name).s(r.package.as_deref().unwrap_or("")));
         };
-        let mut c = Compiler::new(self, cat.clone(), &r.text);
+        let mut c = Compiler::new(self, cat.clone(), &r.text).stored();
         c.base = (r.line, r.col.max(1));
         c.grantee = Some(match &r.package {
             Some(p) => (ObjKind::Package, p.clone()),
             None => (kind, name.into()),
         });
-        c.literal_cs = crate::charset::UTF8;
         let sig = Sig { ins: r.ins.clone(), outs: r.outs.clone(), ret: r.ret.clone() };
         compile_unit(&mut c, Spec { kind: Some(kind), name: &r.name, sig, body, line: r.line, col: r.col, trigger: None, func })
     }
@@ -700,7 +745,7 @@ enum Guard {
 enum CurRt {
     Closed,
     For { cur: Cur, q: Arc<SelectC>, slot: Option<Slot> },
-    Dyn(Box<crate::stmt::Cursor>),
+    Dyn(DynCur),
     /// Cursor explícito: linhas lidas até aqui e posição (1 = primeira).
     Explicit { cur: Cur, q: Arc<SelectC>, scroll: bool, rows: Vec<(Vec<Value>, Option<Rec>)>, pos: usize, done: bool },
 }
@@ -815,6 +860,7 @@ impl Run {
         while let Some(g) = self.guards.pop() {
             match g {
                 Guard::Auto(old) => {
+                    let _ = att.end_external(self.f.ctx.tx.id, false);
                     self.f.ctx.tx.rollback();
                     self.f.ctx = old;
                     att.enter(&self.f.ctx.tx);
@@ -838,7 +884,7 @@ impl Run {
     fn unwind(&mut self, att: &Att, n: usize) -> Res<()> {
         while self.guards.len() > n {
             if let Some(Guard::Auto(old)) = self.guards.pop() {
-                let r = self.f.ctx.tx.commit();
+                let r = att.end_external(self.f.ctx.tx.id, true).and_then(|_| self.f.ctx.tx.commit());
                 att.after_commit(&self.f.ctx.tx, r.is_ok());
                 self.f.ctx = old;
                 att.enter(&self.f.ctx.tx);
@@ -985,10 +1031,13 @@ impl Run {
                 self.cursors[*id] = CurRt::For { cur, q: q.clone(), slot: *slot };
                 self.f.row_count = 0;
             }
-            Op::OpenDyn(id, d) => {
+            Op::OpenDyn(id, d, n) => {
                 let c = self.dynamic(att, d)?;
-                let Some(c) = c else { return Err(gds("eds_stmt_expected")) };
-                self.cursors[*id] = CurRt::Dyn(Box::new(c));
+                let Some(c) = c else { return Err(gds("eds_output_prm_mismatch")) };
+                if c.descs().len() != *n {
+                    return Err(gds("eds_output_prm_mismatch"));
+                }
+                self.cursors[*id] = CurRt::Dyn(c);
             }
             Op::Next(id, into, end) => {
                 let mut c = std::mem::replace(&mut self.cursors[*id], CurRt::Closed);
@@ -1002,14 +1051,22 @@ impl Run {
                     None => self.pc = *end,
                 }
             }
-            Op::CloseFor(id) => self.cursors[*id] = CurRt::Closed,
+            Op::CloseFor(id) => {
+                if let CurRt::Dyn(c) = std::mem::replace(&mut self.cursors[*id], CurRt::Closed) {
+                    c.close(att)?;
+                }
+            }
             Op::Dynamic(d, into) => {
                 let c = self.atomic(|s| s.dynamic(att, d))?;
                 if let Some(mut c) = c {
-                    let descs: Vec<Desc> = c.cols().iter().map(|c| c.desc).collect();
-                    if let Some(v) = c.next(att)? {
+                    let descs = c.descs();
+                    let first = c.next(att)?;
+                    if descs.len() != into.len() {
+                        return Err(gds("eds_output_prm_mismatch"));
+                    }
+                    if let Some(v) = first {
                         if c.next(att)?.is_some() {
-                            return Err(gds("sing_select_err"));
+                            return Err(c.singleton(att));
                         }
                         if !into.is_empty() {
                             let v = self.cast_all(att, into, v, &descs)?;
@@ -1017,6 +1074,9 @@ impl Run {
                         }
                     }
                     self.f.row_count = c.affected() as i64;
+                    c.close(att)?;
+                } else if !into.is_empty() {
+                    return Err(gds("eds_output_prm_mismatch"));
                 }
                 att.enter(&self.f.ctx.tx);
             }
@@ -1065,6 +1125,7 @@ impl Run {
             }
             Op::Raise => return Err(self.errs.last().cloned().unwrap_or_else(|| gds("wish_list"))),
             Op::Exception(n, msg, using) => {
+                let code = if using.is_empty() { "random" } else { "formatted_exception" };
                 let x = att.catalog().exceptions.get(n).cloned().ok_or_else(|| gds("xcpnotdef").s(n))?;
                 let s = att.sess();
                 let m = match msg {
@@ -1080,7 +1141,7 @@ impl Run {
                 };
                 let mut e = gds("except").n(x.id as i32).gds("random").s(n);
                 if !m.is_empty() {
-                    e = e.gds("random").s(m);
+                    e = e.gds(code).s(m);
                 }
                 e.0.exception = Some(n.clone());
                 return Err(e);
@@ -1141,7 +1202,7 @@ impl Run {
                 Ok(Some(v))
             }
             CurRt::Dyn(c) => {
-                let descs: Vec<Desc> = c.cols().iter().map(|c| c.desc).collect();
+                let descs = c.descs();
                 let r = c.next(att);
                 att.enter(&self.f.ctx.tx);
                 match r? {
@@ -1217,20 +1278,38 @@ impl Run {
         Ok(Some(r.0))
     }
     /// Prepara e executa SQL dinâmico.
-    fn dynamic(&mut self, att: &Att, d: &Dyn) -> Res<Option<crate::stmt::Cursor>> {
+    fn dynamic(&mut self, att: &Att, d: &Dyn) -> Res<Option<DynCur>> {
+        let mut to = [const { String::new() }; 4];
+        if let Some(t) = &d.target {
+            for (s, e) in to.iter_mut().zip(t) {
+                if let Some(e) = e {
+                    let v = att.eval(e, &mut self.f)?;
+                    if !v.is_null() {
+                        *s = v.to_text(&att.sess()).trim_end().to_string();
+                    }
+                }
+            }
+        }
+        let to = crate::external::Target { source: &to[0], user: &to[1], password: &to[2], role: &to[3] };
         let sql = att.eval(&d.sql, &mut self.f)?;
-        if sql.is_null() {
+        let here = d.target.is_none() || att.is_here(&to)?;
+        if here && sql.is_null() {
             return Err(gds("exec_sql_invalid_arg"));
         }
         let mut v = vec![];
         for (e, t) in &d.params {
             v.push((att.eval(e, &mut self.f)?, *t));
         }
-        let sql = sql.to_text(&att.sess());
+        let sql = if sql.is_null() { String::new() } else { sql.to_text(&att.sess()) };
+        if !here {
+            let v = v.into_iter().map(|(v, t)| if t.cs == 0 && t.is_text() { recode(v, 0, crate::charset::UTF8) } else { Ok(v) }).collect::<Res<_>>()?;
+            let tx = self.f.ctx.tx.clone();
+            return Ok(att.external(&to, &sql, d.named.as_deref(), &d.excess, v, (tx.id, &tx.mode), d.autonomous)?.map(|c| DynCur::There(Box::new(c))));
+        }
         let ctx = if d.autonomous { Ctx::new(&Arc::new(att.db.begin(att.id, self.f.ctx.tx.mode))) } else { self.f.ctx.clone() };
         let r = att.dynamic(&sql, d.named.as_deref(), v, &ctx, d.autonomous);
         att.enter(&self.f.ctx.tx);
-        r
+        Ok(r?.map(|c| DynCur::Here(Box::new(c))))
     }
 }
 

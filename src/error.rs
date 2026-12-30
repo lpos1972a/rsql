@@ -166,7 +166,11 @@ impl Error {
     }
     /// Texto legível, uma linha por código GDS.
     pub fn message(&self) -> String {
-        let mut out: Vec<String> = vec![];
+        self.lines().into_iter().map(|l| l.1).collect::<Vec<_>>().join("\n")
+    }
+    /// Cada código GDS com o seu texto.
+    pub fn lines(&self) -> Vec<(u32, String)> {
+        let mut out = vec![];
         let a = &self.0.args;
         let mut i = 0;
         while i < a.len() {
@@ -188,9 +192,9 @@ impl Error {
             for (k, p) in ps.iter().enumerate() {
                 t = t.replace(&format!("@{}", k + 1), p);
             }
-            out.push(t);
+            out.push((c, t));
         }
-        out.join("\n")
+        out
     }
 }
 

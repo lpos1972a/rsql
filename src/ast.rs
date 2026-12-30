@@ -24,7 +24,7 @@ pub enum Ex {
     Null,
     Num(String),
     Str(String, Option<String>),
-    Hex(Vec<u8>),
+    Hex(Vec<u8>, Option<String>),
     Bool(bool),
     Date(String),
     Time(String),
@@ -454,6 +454,8 @@ pub enum FetchDir {
 pub struct ExecStmt {
     pub sql: Option<Box<Ex>>,
     pub named: Vec<(String, Ex)>,
+    /// Parâmetros marcados com EXCESS, que podem não ser usados.
+    pub excess: Vec<String>,
     pub params: Vec<Ex>,
     pub into: Vec<Ex>,
     pub autonomous: bool,

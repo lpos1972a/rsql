@@ -1,0 +1,166 @@
+Rolling back work.
+
+Y                    
+==================== 
+Statement failed, SQLSTATE = 42000
+Execute statement error at attach :
+335544472 : Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+Data source : Firebird::HOST:golden_exttx_x.fdb
+-At block line: 1, col: 47
+After line 14 in file /tmp/exttx.sql
+
+Y                    
+==================== 
+três                
+
+
+Y                    
+==================== 
+Statement failed, SQLSTATE = 42000
+Execute statement error at attach :
+335544472 : Your user name and password are not defined. Ask your database administrator to set up a Firebird login.
+Data source : Firebird::HOST:golden_exttx_x.fdb
+-At block line: 1, col: 47
+After line 16 in file /tmp/exttx.sql
+
+Y                    Z                    
+==================== ==================== 
+ANA                  PAPEL                
+
+
+Y                    
+==================== 
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_prepare :
+335544352 : no permission for SELECT access to TABLE R
+335545254 : Effective user is ANA
+Statement : select nome from r where id=?
+Data source : Firebird::HOST:golden_exttx_x.fdb
+-At block line: 1, col: 47
+After line 18 in file /tmp/exttx.sql
+
+Y                    
+==================== 
+três                
+
+
+Y                    
+==================== 
+Statement failed, SQLSTATE = 42000
+Execute statement error at attach :
+335544344 : I/O error during "open" operation for file "/tmp/mainx.fdb"
+335544734 : Error while trying to open file
+2 : No such file or directory
+Data source : Firebird::/tmp/mainx.fdb
+-At block line: 1, col: 47
+After line 20 in file /tmp/exttx.sql
+
+Y                    Z                    
+==================== ==================== 
+ANA                  principal            
+
+
+Y                    Z                    
+==================== ==================== 
+Statement failed, SQLSTATE = 28000
+no permission for SELECT access to TABLE R
+-Effective user is BETO
+-At block line: 1, col: 62
+After line 22 in file /tmp/exttx.sql
+
+           Y 
+============ 
+           1 
+           2 
+
+
+           Y            Z            W 
+============ ============ ============ 
+        5000     12502500          100 
+
+
+           Y                     Z            W 
+============ ===================== ============ 
+        5000              12502500       500000 
+
+
+           Y 
+============ 
+         300 
+
+
+           Y 
+============ 
+      120000 
+      120000 
+
+
+           Y 
+============ 
+           1 
+           3 
+          11 
+
+Statement failed, SQLSTATE = 22012
+arithmetic exception, numeric overflow, or string truncation
+-Integer divide by zero.  The code attempted to divide an integer value by an integer divisor of zero.
+-At block line: 2, col: 3
+After line 34 in file /tmp/exttx.sql
+
+           Y 
+============ 
+           1 
+           3 
+          11 
+
+
+           Y 
+============ 
+           1 
+           3 
+          11 
+          13 
+          14 
+
+
+           Y 
+============ 
+           1 
+           3 
+          11 
+          13 
+          14 
+          16 
+
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544794 : operation was cancelled
+335545129 : Statement level timeout expired.
+Statement : execute procedure lento
+Data source : Firebird::HOST:golden_exttx_x.fdb
+-At block line: 1, col: 24
+After line 49 in file /tmp/exttx.sql
+
+           Y N                    
+============ ==================== 
+          20 pelo trigger         
+
+Rolling back work.
+Statement failed, SQLSTATE = 42000
+Execute statement error at isc_dsql_execute2 :
+335544361 : attempted update during read-only transaction
+Statement : delete from r
+Data source : Firebird::HOST:golden_exttx_x.fdb
+-At block line: 1, col: 24
+After line 58 in file /tmp/exttx.sql
+
+          ID NOME                 
+============ ==================== 
+           1 um                   
+           3 três                 
+          11 b                    
+          13 b                    
+          14 b                    
+          20 pelo trigger         
+
+Rolling back work.

@@ -219,10 +219,13 @@ impl Parser<'_> {
                 parsed = true;
                 self.pos += 1;
                 loop {
-                    self.eat("EXCESS");
+                    let excess = matches!(self.tok_at(1), Tok::Id(..)) && self.eat("EXCESS");
                     if matches!(self.tok(), Tok::Id(..)) && self.is_at(1, ":=") {
                         let n = self.ident()?;
                         self.pos += 1;
+                        if excess {
+                            x.excess.push(n.clone());
+                        }
                         x.named.push((n, self.expr()?));
                     } else {
                         x.params.push(self.expr()?);
@@ -239,21 +242,31 @@ impl Parser<'_> {
         if !parsed {
             x.sql = Some(Box::new(self.expr()?));
         }
+        let (mut trans, mut privs) = (false, false);
+        let once = |used: bool, what: &str| if used { Err(gds("sqlerr").n(-637).gds("dsql_duplicate_spec").s(what)) } else { Ok(()) };
         loop {
             if self.is("ON") {
                 self.expect("ON EXTERNAL")?;
+                once(x.external.is_some(), "EXTERNAL DATA SOURCE")?;
                 self.eat("DATA");
                 self.eat("SOURCE");
                 x.external = Some(Box::new(self.expr()?));
             } else if self.eat_all("WITH AUTONOMOUS TRANSACTION") {
+                once(std::mem::replace(&mut trans, true), "TRANSACTION")?;
                 x.autonomous = true;
-            } else if self.eat_all("WITH COMMON TRANSACTION") || self.eat_all("WITH CALLER PRIVILEGES") {
+            } else if self.eat_all("WITH COMMON TRANSACTION") {
+                once(std::mem::replace(&mut trans, true), "TRANSACTION")?;
+            } else if self.eat_all("WITH CALLER PRIVILEGES") {
+                once(std::mem::replace(&mut privs, true), "CALLER PRIVILEGES")?;
             } else if self.is("AS") && self.is_at(1, "USER") {
                 self.pos += 2;
+                once(x.user.is_some(), "USER")?;
                 x.user = Some(Box::new(self.expr()?));
             } else if self.eat("PASSWORD") {
+                once(x.password.is_some(), "PASSWORD")?;
                 x.password = Some(Box::new(self.expr()?));
             } else if self.eat("ROLE") {
+                once(x.role.is_some(), "ROLE")?;
                 x.role = Some(Box::new(self.expr()?));
             } else {
                 break;
