@@ -414,7 +414,7 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 if (n == "NEW" || n == "OLD" || self.is(".")) && self.eat(".") {
                     let c = self.ident()?;
-                    return Ok(Ex::Name(vec![n, c]));
+                    return self.subscript(vec![n, c]);
                 }
                 Ok(Ex::Var(n))
             }
@@ -462,13 +462,22 @@ impl<'a> Parser<'a> {
                 let args = self.call_args()?;
                 return Ok(Ex::Call(Some(name), c, args));
             }
-            return Ok(Ex::Name(vec![name, c]));
+            return self.subscript(vec![name, c]);
         }
         if self.eat("(") {
             let args = self.call_args()?;
             return Ok(Ex::Call(None, name, args));
         }
-        Ok(Ex::Name(vec![name]))
+        self.subscript(vec![name])
+    }
+    fn subscript(&mut self, n: Vec<String>) -> Res<Ex> {
+        let e = Ex::Name(n);
+        if !self.eat("[") {
+            return Ok(e);
+        }
+        let v = self.exprs()?;
+        self.expect("]")?;
+        Ok(Ex::Elem(Box::new(e), v))
     }
     fn call_args(&mut self) -> Res<Vec<Ex>> {
         if self.eat(")") {
@@ -559,7 +568,8 @@ impl<'a> Parser<'a> {
             "CAST" => {
                 let e = self.expr()?;
                 self.expect("AS")?;
-                let t = self.type_ref()?;
+                // As dimensões são aceitas em CAST, mas não mudam o tipo.
+                let t = TypeRef { dims: vec![], ..self.type_dims(true)? };
                 let f = if self.eat("FORMAT") { Some(self.string()?) } else { None };
                 Ex::Cast(Box::new(e), t, f)
             }
@@ -798,12 +808,16 @@ impl<'a> Parser<'a> {
 
     // ---- tipos ----
     pub fn type_ref(&mut self) -> Res<TypeRef> {
+        self.type_dims(false)
+    }
+    /// Tipo de coluna ou domínio, que pode ser um array.
+    pub fn type_dims(&mut self, array: bool) -> Res<TypeRef> {
         let mut t = TypeRef { spec: self.type_spec()?, not_null: false, collate: None, dims: vec![] };
-        if self.eat("[") {
+        if array && !matches!(t.spec, TypeSpec::Blob(..) | TypeSpec::Domain(_) | TypeSpec::ColumnOf(..)) && self.eat("[") {
             loop {
-                let a = self.int()? as i32;
-                let d = if self.eat(":") { (a, self.int()? as i32) } else { (1, a) };
-                t.dims.push(d);
+                let a = self.array_bound()?;
+                // Um limite só: até ele a partir de 1, ou dele até 1 quando é menor.
+                t.dims.push(if self.eat(":") { (a, self.array_bound()?) } else { (a.min(1), a.max(1)) });
                 if !self.eat(",") {
                     break;
                 }
@@ -821,6 +835,9 @@ impl<'a> Parser<'a> {
             t.collate = Some(self.ident()?);
         }
         Ok(t)
+    }
+    fn array_bound(&mut self) -> Res<i32> {
+        i32::try_from(self.int()?).map_err(|_| dsql(-604).gds("dsql_arr_range_error"))
     }
     fn paren_num(&mut self) -> Res<Option<u32>> {
         if self.eat("(") {
@@ -1120,6 +1137,7 @@ impl<'a> Parser<'a> {
             Tok::Id(s, q)
                 if *q
                     || (!is_reserved(s)
+                        && s != "RETURNING"
                         && !(s == "SKIP" && self.is_at(1, "LOCKED"))
                         && !(s == "OPTIMIZE" && self.is_at(1, "FOR"))) =>
             {

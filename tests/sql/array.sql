@@ -1,0 +1,43 @@
+create domain da as integer[4];
+create domain dbad as integer[5:1];
+create domain dbad2 as integer[1,1];
+create domain dbad3 as integer[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2];
+create domain ddef as integer[2] default 1;
+create table t(id integer not null primary key, a integer[4], b varchar(5)[0:1, 3] character set utf8, c da, d numeric(9,2)[-3], e blob);
+commit;
+show table t;
+show domain da;
+select f.rdb$field_type ty, f.rdb$field_length le, f.rdb$field_scale sc, f.rdb$dimensions di from rdb$relation_fields r join rdb$fields f on f.rdb$field_name = r.rdb$field_source where r.rdb$relation_name = 'T' order by r.rdb$field_position;
+select r.rdb$field_name n, d.rdb$dimension i, d.rdb$lower_bound l, d.rdb$upper_bound u from rdb$relation_fields r join rdb$field_dimensions d on d.rdb$field_name = r.rdb$field_source where r.rdb$relation_name = 'T' order by r.rdb$field_position, d.rdb$dimension;
+insert into t(id) values(1);
+insert into t(id, a) values(2, null);
+insert into t(id, a) values(3, 5);
+insert into t(id, a) values(3, '1,2');
+select id, a, a[1], a[id] x, b[0, 1], b[9, 9] y from t order by id;
+select id[1] from t;
+select id from t where a is null order by id;
+select a[1] + 1, coalesce(a[1], 7) from t where id = 1;
+select a + 1 from t;
+select id from t order by a;
+select distinct a from t;
+select a, count(*) from t group by a;
+select a from t union select a from t;
+select count(a), count(a[1]) from t;
+create index ix on t(a);
+create table t2(a integer[2] unique);
+update t set a = null, c = a where id = 1;
+update t set a[1] = 2;
+alter table t alter a type integer[5];
+alter table t alter a to aa;
+alter table t add f date[2, 2];
+alter table t drop aa;
+commit;
+select rdb$field_name n from rdb$relation_fields where rdb$relation_name = 'T' order by rdb$field_position;
+create view v as select id, c, c[1] c1 from t;
+select * from v order by id;
+create procedure p(x da) as begin end;
+set term ^;
+execute block returns (x integer) as begin select c[1] from t where id = 1 into x; suspend; end^
+execute block as declare z integer[3]; begin end^
+set term ;^
+delete from t returning id;

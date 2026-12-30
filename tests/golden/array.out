@@ -1,0 +1,168 @@
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-CREATE DOMAIN DBAD failed
+-SQL error code = -604
+-Illegal array dimension range
+After line 2 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-CREATE DOMAIN DBAD2 failed
+-SQL error code = -604
+-Illegal array dimension range
+After line 3 in file /tmp/array.sql
+Statement failed, SQLSTATE = 54000
+unsuccessful metadata update
+-CREATE DOMAIN DBAD3 failed
+-SQL error code = -604
+-Array declared with too many dimensions
+After line 4 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-CREATE DOMAIN DDEF failed
+-Default value is not allowed for array type in domain DDEF
+After line 5 in file /tmp/array.sql
+ID                              INTEGER Not Null 
+A                               ARRAY OF [4]
+                                INTEGER Nullable 
+B                               ARRAY OF [0:1, 3]
+                                VARCHAR(5) Nullable 
+C                               (DA) ARRAY OF [4]
+                                INTEGER Nullable 
+D                               ARRAY OF [4294967293:1]
+                                NUMERIC(9, 2) Nullable 
+E                               BLOB segment 80, subtype BINARY CHARACTER SET NONE Nullable 
+CONSTRAINT INTEG_2:
+  Primary key (ID)
+DA                              ARRAY OF [4]
+                                INTEGER Nullable
+
+     TY      LE      SC      DI 
+======= ======= ======= ======= 
+      8       4       0  <null> 
+      8       4       0       1 
+     37      20       0       2 
+      8       4       0       1 
+      8       4      -2       1 
+    261       8       0  <null> 
+
+
+N                                                                     I            L            U 
+=============================================================== ======= ============ ============ 
+A                                                                     0            1            4 
+B                                                                     0            0            1 
+B                                                                     1            1            3 
+C                                                                     0            1            4 
+D                                                                     0           -3            1 
+
+Statement failed, SQLSTATE = 22000
+Unsupported conversion to target type ARRAY
+After line 14 in file /tmp/array.sql
+Statement failed, SQLSTATE = 22000
+Unsupported conversion to target type ARRAY
+After line 15 in file /tmp/array.sql
+
+          ID                 A            A            X B      Y      
+============ ================= ============ ============ ====== ====== 
+           1            <null>       <null>       <null> <null> <null> 
+           2            <null>       <null>       <null> <null> <null> 
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -607
+-scalar operator used on field ID which is not an array
+After line 17 in file /tmp/array.sql
+
+          ID 
+============ 
+           1 
+           2 
+
+
+                  ADD     COALESCE 
+===================== ============ 
+               <null>            7 
+
+Statement failed, SQLSTATE = HY000
+Dynamic SQL Error
+-SQL error code = -607
+-Array/BLOB/DATE data types not allowed in arithmetic
+After line 20 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+Datatype ARRAY is not supported for sorting operation
+After line 21 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+Datatype ARRAY is not supported for sorting operation
+After line 22 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+Datatype ARRAY is not supported for sorting operation
+After line 23 in file /tmp/array.sql
+Statement failed, SQLSTATE = HY004
+SQL error code = -804
+-Data type unknown
+After line 24 in file /tmp/array.sql
+
+                COUNT                 COUNT 
+===================== ===================== 
+                    0                     0 
+
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-CREATE INDEX IX failed
+- attempt to index array column in index IX
+After line 26 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-CREATE TABLE T2 failed
+- attempt to index array column in index RDB$2
+After line 27 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 15
+-[
+At line 30 in file /tmp/array.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 35
+-[
+At line 31 in file /tmp/array.sql
+
+N                                                               
+=============================================================== 
+ID                                                              
+B                                                               
+C                                                               
+D                                                               
+E                                                               
+F                                                               
+
+
+          ID                 C                C1 
+============ ================= ================= 
+           1            <null>            <null> 
+           2            <null>            <null> 
+
+Statement failed, SQLSTATE = 0A000
+CREATE PROCEDURE P failed
+-Dynamic SQL Error
+-feature is not supported
+-Usage of domain or TYPE OF COLUMN of array type in PSQL
+After line 38 in file /tmp/array.sql
+
+           X 
+============ 
+      <null> 
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 35
+-[
+At line 42 in file /tmp/array.sql
+
+          ID 
+============ 
+           1 
+           2 
+

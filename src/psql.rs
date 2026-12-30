@@ -149,6 +149,9 @@ struct Gen<'a, 'b> {
 /// Parâmetro de catálogo a partir da declaração.
 pub fn param_of(c: &Compiler, p: &ParamDef) -> Res<Param> {
     let (mut desc, domain, not_null) = c.type_desc(&p.ty)?;
+    if desc.is_array() {
+        return Err(gds("dsql_error").gds("wish_list").gds("random").s("Usage of domain or TYPE OF COLUMN of array type in PSQL"));
+    }
     desc.nullable = !not_null;
     Ok(Param { name: p.name.clone(), desc, not_null, default: p.default.as_ref().map(|d| d.text.clone()), domain, comment: None })
 }
@@ -390,7 +393,7 @@ impl Gen<'_, '_> {
     /// Reserva o fluxo em que um cursor nomeado expõe suas colunas.
     fn cursor_slot(&mut self, name: &str, q: &SelectC) -> Slot {
         let slot = self.c.slot();
-        let cols = q.cols.iter().enumerate().map(|(i, c)| Col { name: c.alias.clone(), expr: Expr::Field(slot, i), desc: c.desc.null_if(true), base: String::new(), hidden: false }).collect();
+        let cols = q.cols.iter().enumerate().map(|(i, c)| Col { name: c.alias.clone(), expr: Expr::Field(slot, i), desc: c.desc.null_if(true), base: String::new(), hidden: false, origin: None }).collect();
         if let Some(s) = self.c.scopes.last_mut() {
             s.items.retain(|i| i.alias != name);
             s.items.push(ItemC { alias: name.into(), rel: name.into(), owner: String::new(), cols, slot: None, qualified: true });
@@ -712,6 +715,8 @@ pub struct Run {
     cursors: Vec<CurRt>,
     ret: Option<Value>,
     finished: bool,
+    /// Registros gravados diretamente por esta rotina.
+    pub counts: dml::Counts,
 }
 
 pub enum Signal {
@@ -745,7 +750,7 @@ impl Run {
             f.units.extend(o.units[level..].iter().cloned());
         }
         let cursors = (0..unit.ncursors).map(|_| CurRt::Closed).collect();
-        Ok(Run { unit, f, pc: 0, guards: vec![], errs: vec![], cursors, ret: None, finished: false })
+        Ok(Run { unit, f, pc: 0, guards: vec![], errs: vec![], cursors, ret: None, finished: false, counts: Default::default() })
     }
 
     pub fn outputs(&self) -> Vec<Value> {
@@ -921,12 +926,15 @@ impl Run {
             }
             Op::Dml(d, into) => {
                 let mut rows = vec![];
-                self.atomic(|s| {
+                let n = self.atomic(|s| {
                     dml::run(att, &mut s.f, d, &mut |r| {
                         rows.push(r);
                         Ok(())
                     })
                 })?;
+                self.counts.ins += n.ins;
+                self.counts.upd += n.upd;
+                self.counts.del += n.del;
                 if rows.len() > 1 {
                     return Err(gds("sing_select_err"));
                 }

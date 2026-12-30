@@ -512,7 +512,7 @@ impl Parser<'_> {
             "DOMAIN" => {
                 let name = self.ident()?;
                 self.eat("AS");
-                let mut ty = self.type_ref()?;
+                let mut ty = self.type_dims(true)?;
                 let (mut default, mut check) = (None, None);
                 loop {
                     if self.eat("DEFAULT") {
@@ -694,7 +694,7 @@ impl Parser<'_> {
         let name = self.ident()?;
         let mut c = ColDef { name, ty: None, default: None, computed: None, identity: None, constraints: vec![] };
         if !self.is("COMPUTED") && !self.is("GENERATED") {
-            c.ty = Some(self.type_ref()?);
+            c.ty = Some(self.type_dims(true)?);
         }
         if self.eat("COMPUTED") {
             self.eat("BY");
@@ -1029,7 +1029,7 @@ impl Parser<'_> {
                     } else if self.eat("TO") {
                         ops.push(DomOp::Rename(self.ident()?));
                     } else if self.eat("TYPE") {
-                        ops.push(DomOp::Type(self.type_ref()?));
+                        ops.push(DomOp::Type(self.type_dims(true)?));
                     } else if self.at_eof() || self.is(";") {
                         break;
                     } else {

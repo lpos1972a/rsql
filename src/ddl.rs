@@ -226,6 +226,9 @@ impl D<'_> {
                 }
                 for c in cols {
                     let f = r.field(c).ok_or_else(|| gds("idx_create_err").s(name).gds("dyn_column_does_not_exist").s(c).s(table))?;
+                    if f.desc.is_array() {
+                        return Err(gds("array_idx_err").s(name));
+                    }
                     if f.desc.is_blob() {
                         return Err(gds("blob_idx_err").s(c));
                     }
@@ -265,6 +268,9 @@ impl D<'_> {
                 let mut c = self.comp("");
                 let (desc, _, not_null) = c.type_desc(ty)?;
                 if let Some(d) = default {
+                    if desc.is_array() {
+                        return Err(gds("random").s(format!("Default value is not allowed for array type in domain {name}")));
+                    }
                     c.to(&d.node, &desc)?;
                 }
                 let owner = a.user.clone();
@@ -693,6 +699,11 @@ impl D<'_> {
             };
             if self.cat().indexes.contains_key(&n) {
                 return Err(gds("dyn_dup_index").s(&n));
+            }
+            for f in cols {
+                if col(f)?.desc.is_array() {
+                    return Err(gds("array_idx_err").s(&n));
+                }
             }
             self.create_index(Index { id: 0, name: n.clone(), table: table.into(), cols: cols.to_vec(), expr: None, cond: None, unique, desc, active: true, comment: None })?;
             Ok(n)
@@ -1612,7 +1623,7 @@ fn body_offset(text: &str) -> usize {
 
 /// Regras do Firebird para ALTER ... TYPE: só conversões que não perdem dados.
 fn can_convert(n: &str, from: &Desc, to: &Desc) -> Res<()> {
-    if from.is_blob() != to.is_blob() || from.is_blob() && from.ty != to.ty {
+    if from.is_array() || to.is_array() || from.is_blob() != to.is_blob() || from.is_blob() && from.ty != to.ty {
         return Err(gds("dyn_dtype_invalid").s(n));
     }
     if from.is_text() && !to.is_text() {

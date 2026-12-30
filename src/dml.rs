@@ -498,9 +498,19 @@ impl Compiler<'_> {
             if v.iter().any(|x: &(usize, _)| x.0 == id) {
                 return Err(dsql(-206).gds("dsql_no_dup_name").s(n).s("UPDATE"));
             }
-            v.push((id, e.as_ref().map(|e| self.to(e, &d)).transpose()?));
+            v.push((id, e.as_ref().map(|e| self.to_col(t, id, e, &d)).transpose()?));
         }
         Ok(Action::Update(v))
+    }
+    /// Valor convertido para o tipo da coluna `id`.
+    fn to_col(&mut self, t: &Target, id: usize, e: &Ex, d: &Desc) -> Res<Expr> {
+        let x = self.to(e, d)?;
+        if let (true, Expr::Param(i)) = (d.is_array(), &x) {
+            if let Some(f) = t.rel.fields.iter().find(|f| f.id == id) {
+                self.array_params.insert(*i, (t.rel.name.clone(), f.name.clone()));
+            }
+        }
+        Ok(x)
     }
     fn insert_vals(&mut self, t: &Target, cols: Option<&Vec<String>>, vals: &[Option<Ex>]) -> Res<(Vec<usize>, Vec<Option<Expr>>)> {
         let cols = self.insert_cols(t, cols)?;
@@ -508,8 +518,8 @@ impl Compiler<'_> {
             return Err(dsql(-804).gds("dsql_var_count_err"));
         }
         let mut v = vec![];
-        for (e, (_, d)) in vals.iter().zip(&cols) {
-            v.push(e.as_ref().map(|e| self.to(e, d)).transpose()?);
+        for (e, (id, d)) in vals.iter().zip(&cols) {
+            v.push(e.as_ref().map(|e| self.to_col(t, *id, e, d)).transpose()?);
         }
         Ok((cols.into_iter().map(|c| c.0).collect(), v))
     }
@@ -677,7 +687,7 @@ impl Compiler<'_> {
             let mut keys = vec![];
             for o in &u.order {
                 let x = self.scalar(&o.ex)?;
-                keys.push(sort_key(x, o));
+                keys.push(sort_key(x, o)?);
             }
             if !self.index_order(&mut plan, &keys) {
                 let mut s = BTreeSet::new();

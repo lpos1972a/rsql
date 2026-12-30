@@ -11,7 +11,7 @@ use crate::plan::*;
 use crate::psql::{self, Spec, Unit};
 use crate::store::*;
 use crate::value::*;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,6 +31,8 @@ pub struct Prepared {
     pub kind: u32,
     pub what: What,
     pub params: Vec<Desc>,
+    /// Tabela e coluna dos parâmetros do tipo array.
+    pub array_params: HashMap<usize, (String, String)>,
     pub cols: Vec<OutCol>,
     pub nslots: usize,
     pub sql: Arc<str>,
@@ -127,8 +129,16 @@ impl Cursor {
                 crate::value::read_failure()?;
                 Ok(Some(v))
             }
-            State::Rows(v) => Ok(v.pop_front()),
-            State::Run(r) => r.next(att),
+            State::Rows(v) => {
+                let r = v.pop_front();
+                self.counts.sel += (r.is_some() && self.p.has_cursor()) as u64;
+                Ok(r)
+            }
+            State::Run(r) => {
+                let v = r.next(att);
+                self.counts = dml::Counts { sel: self.counts.sel + matches!(v, Ok(Some(_))) as u64, ..r.0.counts };
+                v
+            }
             State::Done => Ok(None),
         }
     }
@@ -218,7 +228,8 @@ impl Att {
         };
         let params = c.check_params()?;
         let names = c.named.take();
-        Ok(Prepared { kind, what, params, cols, nslots: c.nslots, sql: sql.into(), version, names })
+        let array_params = std::mem::take(&mut c.array_params);
+        Ok(Prepared { kind, what, params, array_params, cols, nslots: c.nslots, sql: sql.into(), version, names })
     }
 
     // ------------------------------------------------------------ execução
@@ -302,6 +313,7 @@ impl Att {
                 let mut run = psql::Run::new(self, u.clone(), c.clone(), v, None, 0)?;
                 if p.cols.is_empty() {
                     run.resume(self)?;
+                    counts = run.counts;
                     State::Done
                 } else {
                     State::Run(Box::new(psql::ProcRun(run)))

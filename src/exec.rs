@@ -468,6 +468,11 @@ impl Att {
                 Double(x) => cast(&str_val(fmt_double(x, 8)), d, &self.sess())?,
                 v => cast(&v, d, &self.sess())?,
             },
+            Expr::Elem(a, at) => {
+                let v = self.eval(a, f)?;
+                let at = at.iter().map(|i| self.eval(i, f)).collect::<Res<Vec<_>>>()?;
+                crate::array::element(&v, &at)?
+            }
             Expr::Recode(a, x, y) => recode(self.eval(a, f)?, *x, *y)?,
             Expr::DomainCheck(a, c) => {
                 let v = self.eval(a, f)?;

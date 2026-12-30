@@ -90,6 +90,8 @@ pub enum Expr {
     /// Profundidade (0 = rotina corrente) e índice.
     Var(usize, usize),
     Field(Slot, usize),
+    /// Elemento de um array.
+    Elem(Box<Expr>, Vec<Expr>),
     DbKey(Slot),
     RecVersion(Slot),
     /// Nulo quando todos os fluxos estão sem registro (lado opcional de junção externa).
@@ -153,6 +155,7 @@ impl PartialEq for Expr {
             (In(a, b, x), In(c, d, y)) => a == c && b == d && x == y,
             (Case(a, b), Case(c, d)) => a == c && b == d,
             (Coalesce(a), Coalesce(b)) => a == b,
+            (Elem(a, b), Elem(c, d)) => a == c && b == d,
             (Func(f, a, _), Func(g, b, _)) => f.name == g.name && f.det && a == b,
             (Ctx(a), Ctx(b)) => a == b,
             (Call(a, b, _), Call(c, d, _)) => a == c && b == d,
@@ -180,7 +183,7 @@ impl Expr {
                     f(c);
                 }
             }
-            In(a, v, _) => {
+            In(a, v, _) | Elem(a, v) => {
                 f(a);
                 v.iter().for_each(f);
             }

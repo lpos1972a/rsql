@@ -44,9 +44,11 @@ pub fn type_info(d: &Desc) -> (i32, u32, i8, i16, Option<u8>, Option<u32>) {
         Ty::TimestampTz => 29,
         Ty::Varying(_) => 37,
         Ty::Blob(_) => 261,
+        Ty::Array(_) => 9,
         Ty::Text(_) | Ty::Null => 14,
     };
     let (len, chars) = match d.ty {
+        Ty::Array(_) => (8, None),
         Ty::Text(k) | Ty::Varying(k) => (k * charset::bpc(d.cs), Some(k)),
         Ty::Blob(_) => (8, None),
         _ => (d.byte_len(), None),
@@ -64,6 +66,11 @@ pub fn implicit(id: u32, k: usize) -> String {
 }
 
 fn field_row<'a>(name: String, d: &Desc, sys: bool, owner: &str) -> Cols<'a> {
+    // Um array é descrito pelo tipo do elemento e pelo número de dimensões.
+    let (d, dims) = match &d.ty {
+        Ty::Array(a) => (&a.elem, n(a.dims.len() as i32)),
+        _ => (d, Value::Null),
+    };
     let (t, len, scale, sub, prec, chars) = type_info(d);
     let text = d.is_text() || matches!(d.ty, Ty::Blob(1));
     vec![
@@ -77,6 +84,7 @@ fn field_row<'a>(name: String, d: &Desc, sys: bool, owner: &str) -> Cols<'a> {
         ("RDB$CHARACTER_SET_ID", if text { n(d.cs) } else { Value::Null }),
         ("RDB$COLLATION_ID", if text { n(d.coll.id) } else { Value::Null }),
         ("RDB$SEGMENT_LENGTH", if d.is_blob() { n(80) } else { Value::Null }),
+        ("RDB$DIMENSIONS", dims),
         ("RDB$SYSTEM_FLAG", n(sys as i32)),
         ("RDB$OWNER_NAME", s(owner)),
     ]
@@ -334,6 +342,15 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                     let mut v = field_row(implicit(r.id, i), &p.desc, false, &r.owner);
                     v.push(("RDB$NULL_FLAG", flag(p.not_null)));
                     put(v);
+                }
+            }
+        }
+        "RDB$FIELD_DIMENSIONS" => {
+            let fields = cat.relations.values().flat_map(|r| r.fields.iter().filter(|c| c.domain.is_none()).map(|c| (implicit(r.id, c.id), c.desc)));
+            for (name, d) in cat.domains.values().map(|d| (d.name.clone(), d.desc)).chain(fields) {
+                let Ty::Array(a) = d.ty else { continue };
+                for (i, (lo, hi)) in a.dims.iter().enumerate() {
+                    put(vec![("RDB$FIELD_NAME", s(&name)), ("RDB$DIMENSION", n(i as i32)), ("RDB$LOWER_BOUND", n(*lo)), ("RDB$UPPER_BOUND", n(*hi))]);
                 }
             }
         }

@@ -31,6 +31,8 @@ pub enum Ex {
     Timestamp(String),
     Param(usize),
     Name(Vec<String>),
+    /// Elemento de um array: `coluna[1, 2]`.
+    Elem(Box<Ex>, Vec<Ex>),
     Var(String),
     Neg(Box<Ex>),
     Not(Box<Ex>),

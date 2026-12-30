@@ -42,7 +42,7 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 |---|---|
 | Consultas | junções (inclusive `LATERAL`, `NATURAL`, `USING`), subconsultas, CTE e CTE recursiva, `UNION`, agregação, `FILTER`, `LIST`, funções estatísticas e de regressão, funções de janela com `ROWS` e `RANGE`, `FIRST/SKIP`, `ROWS`, `OFFSET/FETCH`, `FOR UPDATE`, `WITH LOCK [SKIP LOCKED]` |
 | Escrita | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `UPDATE OR INSERT`, `RETURNING`, `ORDER BY`/`ROWS` em `UPDATE` e `DELETE`, visões atualizáveis |
-| Tipos | inteiros até `INT128`, `NUMERIC(38)`, `DECFLOAT`, `FLOAT`, `DOUBLE`, `BOOLEAN`, datas e horas com e sem fuso, `CHAR`, `VARCHAR`, `BINARY`, `BLOB`, domínios, charsets e collations |
+| Tipos | inteiros até `INT128`, `NUMERIC(38)`, `DECFLOAT`, `FLOAT`, `DOUBLE`, `BOOLEAN`, datas e horas com e sem fuso, `CHAR`, `VARCHAR`, `BINARY`, `BLOB`, `ARRAY` de até 16 dimensões (fatias pelo protocolo e `coluna[1, 2]` em SQL), domínios, charsets e collations |
 | DDL | tabelas, colunas calculadas e `IDENTITY`, restrições com ações referenciais, índices (descendentes, por expressão, parciais), visões, domínios, sequências, exceções, tabelas temporárias globais, comentários |
 | PSQL | procedures, funções, pacotes, sub-rotinas, `EXECUTE BLOCK`, cursores roláveis, tratamento de exceções, `EXECUTE STATEMENT`, transações autônomas, gatilhos de tabela, de banco e de DDL |
 | Transações | `SNAPSHOT`, `READ COMMITTED` (três variantes), `WAIT`, `NO WAIT`, `LOCK TIMEOUT`, savepoints, detecção de deadlock, commit em duas fases com recuperação de transações em limbo |
@@ -57,7 +57,7 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 - **Transações maiores que a memória.** O banco pode ser maior que a memória, mas o que uma transação alterou fica em RAM
   até o commit. Passado o limite de `--tx-memory`, a instrução falha com erro. Também ficam em RAM os grupos de `GROUP BY`,
   as funções de janela, o índice das junções por hash e as tabelas temporárias.
-- **Colunas `ARRAY`.** São recusadas.
+- **Arrays muito grandes.** Um valor aceita até 16 milhões de elementos, e ler `coluna[i]` carrega o array inteiro na memória.
 - **`EXECUTE STATEMENT ... ON EXTERNAL` e `AS USER`**, tabelas externas, UDR e UDF, filtros de blob.
 - **Replicação, shadows, cifra do banco em disco, `nbackup` incremental, trace por serviço.**
 - **Funções `ENCRYPT`, `DECRYPT` e `RSA_*`**, e `CAST ... FORMAT`.
@@ -101,6 +101,7 @@ cargo test                                            # motor, sem rede
 ISC_PASSWORD=senha tests/golden.sh 127.0.0.1/3050     # compara com saídas de um Firebird real (requer isql)
 python3 tests/crash.py target/release/rsqld           # mata o servidor gravando e confere os dados (requer firebirdsql)
 python3 tests/sessions.py 3050 /tmp/s.fdb             # cenários com várias conexões
+python3 tests/arrays.py 3050 /tmp/a.fdb               # colunas ARRAY e fatias pelo protocolo
 python3 tests/stress.py 3050                          # gravações, leituras, índices e checkpoints ao mesmo tempo
 ```
 
@@ -108,8 +109,8 @@ Resultados desta versão:
 
 | Verificação | Resultado |
 |---|---|
-| Saída do isql contra o Firebird 5.0.4 (2.216 linhas) | 20 linhas diferentes, em `psql`, `feat` e `priv` |
-| Testes do driver Python `firebirdsql` 1.5.2 | todos passam, exceto 17 que usam `ARRAY` |
+| Saída do isql contra o Firebird 5.0.4 (2.384 linhas) | 35 linhas diferentes, em `psql`, `feat`, `priv` e `array` |
+| Testes do driver Python `firebirdsql` 1.5.2 | todos passam (2 são pulados pelo próprio driver) |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |
 | Gravações, leituras e troca de índices simultâneas | nenhum resultado parcial |
 
@@ -120,6 +121,7 @@ Resultados desta versão:
 | `lexer`, `parser`, `parser_ddl`, `ast` | texto SQL para árvore |
 | `compile`, `optimizer`, `plan`, `exec`, `agg` | compilação, plano e execução |
 | `psql`, `dml`, `ddl`, `stmt` | procedimentos, escrita, definição de dados e controle |
+| `array` | colunas ARRAY e descrição de fatias (SDL) |
 | `store`, `disk` | transações, versões, log, arquivo do banco, cache e arquivos temporários |
 | `catalog`, `sys` | catálogo e tabelas de sistema |
 | `value`, `decimal`, `datetime`, `charset`, `pattern`, `funcs` | tipos e funções |

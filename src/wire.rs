@@ -495,6 +495,9 @@ pub enum Packet {
     Request { op: i32, req: u32, tx: u32, args: Option<Vec<Value>> },
     Unwind(u32),
     Release(u32),
+    /// Lê ou grava elementos de um array.
+    GetSlice { tx: u32, id: u64, len: usize, sdl: Vec<u8> },
+    PutSlice { tx: u32, id: u64, sdl: Box<crate::array::Sdl>, data: Vec<Value> },
     /// Reconhecido, mas sem suporte: a mensagem diz o quê.
     Unsupported(&'static str),
 }
@@ -779,13 +782,28 @@ impl Reader {
                     Unsupported("dynamic DDL (isc_ddl)")
                 }
                 58 => {
-                    r.uint()?;
-                    r.hyper()?;
-                    r.uint()?;
-                    r.bytes()?;
+                    let (tx, id, len, sdl) = (r.uint()?, r.hyper()?, r.uint()? as usize, r.bytes()?);
                     r.bytes()?;
                     r.uint()?;
-                    Unsupported("ARRAY columns")
+                    GetSlice { tx, id, len, sdl }
+                }
+                59 => {
+                    let (tx, id) = (r.uint()?, r.hyper()?);
+                    r.uint()?;
+                    let sdl = r.bytes()?;
+                    r.bytes()?;
+                    let len = r.uint()? as usize;
+                    // Sem entender o formato não há como saber onde o pacote termina.
+                    let sdl = crate::array::Sdl::parse(&sdl).map_err(|_| bad("invalid slice description"))?;
+                    let n = len / sdl.stride();
+                    if n > crate::array::MAX_ELEMENTS as usize {
+                        return Err(bad("array slice too big"));
+                    }
+                    let mut data = vec![];
+                    for _ in 0..n {
+                        data.append(&mut read_fields(r, &[sdl.fmt], &[])?);
+                    }
+                    PutSlice { tx, id, sdl: Box::new(sdl), data }
                 }
                 _ => return Err(bad(&format!("unexpected operation {op}"))),
             });

@@ -132,6 +132,7 @@ pub enum Ty {
     TimeTz,
     TimestampTz,
     Blob(i16),
+    Array(crate::array::ArrayTy),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -178,6 +179,9 @@ impl Desc {
     pub fn is_blob(&self) -> bool {
         matches!(self.ty, Ty::Blob(_))
     }
+    pub fn is_array(&self) -> bool {
+        matches!(self.ty, Ty::Array(_))
+    }
     pub fn is_exact(&self) -> bool {
         matches!(self.ty, Ty::Short | Ty::Long | Ty::Int64 | Ty::Int128)
     }
@@ -210,6 +214,7 @@ impl Desc {
             Ty::TimeTz => 46,
             Ty::TimestampTz => 57,
             Ty::Blob(_) => 32765,
+            Ty::Array(_) => 8,
         }
     }
     /// Bytes ocupados na mensagem do protocolo.
@@ -219,7 +224,7 @@ impl Desc {
             Ty::Null | Ty::Bool => 1,
             Ty::Short => 2,
             Ty::Long | Ty::Float | Ty::Date | Ty::Time => 4,
-            Ty::Int64 | Ty::Double | Ty::Dec16 | Ty::Timestamp | Ty::Blob(_) | Ty::TimeTz => 8,
+            Ty::Int64 | Ty::Double | Ty::Dec16 | Ty::Timestamp | Ty::Blob(_) | Ty::Array(_) | Ty::TimeTz => 8,
             Ty::TimestampTz => 12,
             Ty::Int128 | Ty::Dec34 => 16,
         }
@@ -247,6 +252,7 @@ impl Desc {
             Ty::TimeTz => "TIME WITH TIME ZONE".into(),
             Ty::TimestampTz => "TIMESTAMP WITH TIME ZONE".into(),
             Ty::Blob(s) => format!("BLOB SUB_TYPE {s}"),
+            Ty::Array(_) => "ARRAY".into(),
         }
     }
 }
@@ -492,6 +498,9 @@ pub fn cast(v: &Value, d: &Desc, s: &Sess) -> Res<Value> {
     Ok(match (d.ty, v) {
         (_, Value::Null) => Value::Null,
         (Ty::Null, v) => v.clone(),
+        (Ty::Array(_), Value::Blob(b)) if b.sub == crate::array::SUB => v.clone(),
+        (Ty::Array(_), _) => return Err(gds("array_convert_error")),
+        (_, Value::Blob(b)) if b.sub == crate::array::SUB => return Err(conv_err("ARRAY")),
         (Ty::Short | Ty::Long | Ty::Int64 | Ty::Int128, _) => {
             let r = match v {
                 Value::Int(x, sc) => rescale(*x, *sc, d.scale),

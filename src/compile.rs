@@ -22,6 +22,8 @@ pub struct Col {
     pub base: String,
     /// Oculta para `*` e nomes sem qualificação (USING/NATURAL).
     pub hidden: bool,
+    /// Coluna de onde veio, em tabelas derivadas e CTEs; é o que os clientes recebem.
+    pub origin: Option<Arc<OutCol>>,
 }
 
 #[derive(Clone, Debug)]
@@ -103,6 +105,8 @@ pub struct Compiler<'a> {
     pub src: &'a str,
     pub nslots: usize,
     pub params: Vec<Option<Desc>>,
+    /// Coluna de destino dos `?` do tipo array: os clientes precisam dela para montar a fatia.
+    pub array_params: HashMap<usize, (String, String)>,
     /// Parâmetros nomeados de EXECUTE STATEMENT.
     pub named: Option<Vec<String>>,
     pub scopes: Vec<Scope>,
@@ -130,6 +134,7 @@ pub fn ex_children(e: &Ex) -> Vec<&Ex> {
     match e {
         Null | Num(_) | Str(..) | Hex(_) | Bool(_) | Date(_) | Time(_) | Timestamp(_) | Param(_) | Name(_) | Var(_) | NextVal(_)
         | Exists(_) | Singular(_) | Sub(_) => vec![],
+        Elem(a, v) => std::iter::once(&**a).chain(v).collect(),
         Neg(a) | Not(a) | IsNull(a) | InSub(a, _) | Quant(_, _, a, _) | Cast(a, ..) | Collate(a, _) | GenId(_, a) => vec![a],
         Bin(_, a, b) | Containing(a, b) | Starting(a, b) => vec![a, b],
         Between(a, b, c) => vec![a, b, c],
@@ -203,6 +208,9 @@ pub fn unify(v: &[Desc], what: &str) -> Res<Desc> {
     let v: Vec<Desc> = v.iter().copied().filter(|d| d.ty != Ty::Null).collect();
     let bad = || dsql(-104).gds("dsql_datatypes_not_comparable").s("").s(what);
     let Some(&first) = v.first() else { return Ok(d(Ty::Text(1))) };
+    if v.iter().any(Desc::is_array) {
+        return Err(gds("sqlerr").n(-804).gds("dsql_datatype_err"));
+    }
     if v.iter().all(|x| x.ty == first.ty && x.scale == first.scale && x.cs == first.cs) {
         let sub = v.iter().map(|x| x.sub).max().unwrap_or(0);
         return Ok(Desc { nullable, sub, ..first });
@@ -263,7 +271,7 @@ fn pick_cs<'d>(mut v: impl Iterator<Item = &'d Desc> + Clone) -> u8 {
 impl<'a> Compiler<'a> {
     pub fn new(att: &'a Att, cat: Arc<Catalog>, src: &'a str) -> Self {
         Compiler {
-            att, cat, src, nslots: 0, params: vec![], named: None, scopes: vec![], vars: vec![], locals: HashMap::new(),
+            att, cat, src, nslots: 0, params: vec![], array_params: HashMap::new(), named: None, scopes: vec![], vars: vec![], locals: HashMap::new(),
             ctes: vec![], cursors: HashMap::new(), check: true, grantee: None, literal_cs: att.cs.get(), base: (1, 1),
         }
     }
@@ -297,9 +305,7 @@ impl<'a> Compiler<'a> {
     // ------------------------------------------------------------ tipos
 
     pub fn type_desc(&self, t: &TypeRef) -> Res<(Desc, Option<String>, bool)> {
-        if !t.dims.is_empty() {
-            return unsupported("ARRAY data type");
-        }
+        crate::array::check_dims(&t.dims)?;
         let cs_of = |c: &Option<String>| -> Res<u8> {
             match c {
                 Some(n) => charset::by_name(n).ok_or_else(|| dsql(-204).gds("dsql_datatype_err").gds("charset_not_found").s(n)),
@@ -349,6 +355,9 @@ impl<'a> Compiler<'a> {
         x.nullable = true;
         if let Some(c) = &t.collate {
             x.coll = self.collation(x.cs, c)?;
+        }
+        if !t.dims.is_empty() {
+            x = d(Ty::Array(crate::array::ArrayTy::new(x, t.dims.clone())));
         }
         Ok((x, dom, nn))
     }
@@ -591,6 +600,15 @@ impl<'a> Compiler<'a> {
                 }
                 return Err(self.unknown_col(n));
             }
+            Ex::Elem(a, at) => {
+                let (x, t) = self.scalar(a)?;
+                let Ty::Array(ty) = t.ty else {
+                    let n = if let Ex::Name(n) = &**a { n.last().cloned().unwrap_or_default() } else { String::new() };
+                    return Err(dsql(-607).gds("dsql_only_can_subscript_array").s(n));
+                };
+                let at = at.iter().map(|i| self.to(i, &d(Ty::Long))).collect::<Res<_>>()?;
+                (Expr::Elem(Box::new(x), at), ty.elem.null_if(true))
+            }
             Ex::Var(n) => {
                 let t = self.var(n).ok_or_else(|| self.unknown_col(&[n.clone()]))?;
                 if let (Expr::Param(i), Some(h)) = (&t.0, hint) {
@@ -769,7 +787,7 @@ impl<'a> Compiler<'a> {
                 let s = self.slot();
                 let e = self.check_expr(t, vec![ItemC {
                     alias: String::new(), rel: String::new(), owner: String::new(), slot: None, qualified: false,
-                    cols: vec![Col { name: "VALUE".into(), expr: Expr::Field(s, 0), desc: dm.desc, base: String::new(), hidden: false }],
+                    cols: vec![Col { name: "VALUE".into(), expr: Expr::Field(s, 0), desc: dm.desc, base: String::new(), hidden: false, origin: None }],
                 }])?;
                 Some((s, e))
             }
@@ -843,6 +861,9 @@ impl<'a> Compiler<'a> {
         let (x, y) = (a.1, b.1);
         if x.ty == Ty::Null || y.ty == Ty::Null {
             return Ok((a.0, b.0, coll));
+        }
+        if x.is_array() || y.is_array() {
+            return Err(gds("wish_list").gds("blobnotsup").s("compare"));
         }
         let texty = |t: &Desc| t.is_text() || t.is_blob();
         if texty(&x) && texty(&y) {
@@ -933,6 +954,15 @@ impl<'a> Compiler<'a> {
         let n = (x.1.text_len() + y.1.text_len()).min(32765 / charset::bpc(cs));
         let t = Desc { nullable, coll, ..Desc::text(n, cs) };
         Ok((Expr::Concat(Box::new(self.conv(x, &tx)), Box::new(self.conv(y, &ty)), t), t))
+    }
+
+    /// Um array usado como valor simples: só o nulo se converte.
+    fn no_array(&self, x: Typed) -> Typed {
+        if !x.1.is_array() {
+            return x;
+        }
+        let t = Desc::text(x.1.text_len(), charset::ASCII);
+        (self.conv(x, &t), t)
     }
 
     // ------------------------------------------------------------ chamadas
@@ -1034,7 +1064,7 @@ impl<'a> Compiler<'a> {
                 d(f.hint)
             };
             let x = self.ex(a, Some(&h))?;
-            v.push(x);
+            v.push(self.no_array(x));
         }
         // Funções de texto com argumentos em charsets diferentes trabalham no do primeiro.
         if matches!(f.name, "POSITION" | "REPLACE" | "OVERLAY" | "LPAD" | "RPAD" | "TRIM") {
@@ -1181,7 +1211,14 @@ impl<'a> Compiler<'a> {
         let mut ds = vec![];
         for (i, x) in a.args.iter().enumerate() {
             let h = if a.name == "NTILE" || i == 1 && matches!(a.name.as_str(), "LAG" | "LEAD" | "NTH_VALUE") { d(Ty::Int64) } else { ds.first().copied().unwrap_or(d(Ty::Double)) };
-            let (e, t) = self.ex(x, Some(&h))?;
+            let mut x = self.ex(x, Some(&h))?;
+            if a.distinct {
+                sortable(&x.1)?;
+            }
+            if a.name != "COUNT" {
+                x = self.no_array(x);
+            }
+            let (e, t) = x;
             args.push(e);
             ds.push(t);
         }
@@ -1307,12 +1344,13 @@ impl<'a> Compiler<'a> {
             let mut partition = vec![];
             for p in &w.partition {
                 let (e, t) = self.scalar(p)?;
+                sortable(&t)?;
                 partition.push((e, KeyClass::of(&t)));
             }
             let mut order = vec![];
             for o in &w.order {
                 let x = self.scalar(&o.ex)?;
-                order.push(sort_key(x, o));
+                order.push(sort_key(x, o)?);
             }
             let rank = matches!(a.name.as_str(), "ROW_NUMBER" | "RANK" | "DENSE_RANK" | "PERCENT_RANK" | "CUME_DIST" | "NTILE" | "LAG" | "LEAD");
             let b = |s: &mut Self, b: &Bound| -> Res<BoundC> {
@@ -1499,7 +1537,7 @@ impl<'a> Compiler<'a> {
         if !t.order.is_empty() {
             let item = ItemC {
                 alias: String::new(), rel: String::new(), owner: String::new(), slot: None, qualified: false,
-                cols: cols.iter().enumerate().map(|(i, c)| Col { name: c.alias.clone(), expr: Expr::Field(slot, i), desc: c.desc, base: String::new(), hidden: false }).collect(),
+                cols: cols.iter().enumerate().map(|(i, c)| Col { name: c.alias.clone(), expr: Expr::Field(slot, i), desc: c.desc, base: String::new(), hidden: false, origin: None }).collect(),
             };
             self.scopes.push(Scope { items: vec![item], ..Default::default() });
             let mut keys = vec![];
@@ -1508,7 +1546,7 @@ impl<'a> Compiler<'a> {
                     Some(n) => (Expr::Field(slot, self.ordinal_pos(n, cols.len(), "ORDER BY")?), cols[n - 1].desc),
                     None => self.scalar(&o.ex)?,
                 };
-                keys.push(sort_key(x, o));
+                keys.push(sort_key(x, o)?);
             }
             self.scopes.pop();
             p = Plan::Sort { child: Arc::new(p), keys, slots: vec![slot] };
@@ -1621,6 +1659,7 @@ impl<'a> Compiler<'a> {
                     },
                     _ => self.scalar(g)?,
                 };
+                sortable(&x.1)?;
                 keys.push((ast, x.0, x.1));
             }
             let slot = self.slot();
@@ -1635,7 +1674,7 @@ impl<'a> Compiler<'a> {
             let x = match (e, ready) {
                 (Some(e), _) => {
                     let x = self.ex(e, None)?;
-                    self.name_out(e, &mut o);
+                    self.name_out(e, &mut o, &x.0);
                     x
                 }
                 (_, Some(x)) => {
@@ -1686,7 +1725,7 @@ impl<'a> Compiler<'a> {
                     None => self.scalar(&o.ex)?,
                 }
             };
-            keys.push(sort_key(x, o));
+            keys.push(sort_key(x, o)?);
         }
 
         let sc = std::mem::take(&mut self.scopes[me]);
@@ -1722,6 +1761,7 @@ impl<'a> Compiler<'a> {
         }
         if s.distinct {
             target = None;
+            cols.iter().try_for_each(|c| sortable(&c.desc))?;
             let classes = cols.iter().map(|c| KeyClass::of(&c.desc)).collect();
             let old = std::mem::take(&mut outs);
             let (slot, p) = self.project(plan, old.clone());
@@ -1758,7 +1798,7 @@ impl<'a> Compiler<'a> {
                 Item::Ex(e, a) => {
                     let x = self.scalar(e)?;
                     let mut o = out_col("", a.as_deref().unwrap_or(""), d(Ty::Null));
-                    self.name_out(e, &mut o);
+                    self.name_out(e, &mut o, &x.0);
                     o.desc = if x.1.ty == Ty::Null && !matches!(x.0, Expr::Param(_)) { d(Ty::Text(1)) } else { x.1 };
                     outs.push(x.0);
                     cols.push(o);
@@ -1787,9 +1827,9 @@ impl<'a> Compiler<'a> {
     }
 
     /// Nome e apelido de saída de uma expressão.
-    fn name_out(&self, e: &Ex, o: &mut OutCol) {
+    fn name_out(&self, e: &Ex, o: &mut OutCol, x: &Expr) {
         let mut e = e;
-        while let Ex::Collate(a, _) = e {
+        while let Ex::Collate(a, _) | Ex::Elem(a, _) = e {
             e = a;
         }
         let n = match e {
@@ -1805,11 +1845,10 @@ impl<'a> Compiler<'a> {
                         break;
                     }
                 }
-                if c == "RDB$DB_KEY" {
-                    "DB_KEY".into()
-                } else {
-                    o.name.clone()
+                if o.alias.is_empty() {
+                    o.alias = if c == "RDB$DB_KEY" { "DB_KEY".into() } else { c.clone() };
                 }
+                if c == "RDB$DB_KEY" { "DB_KEY".into() } else { o.name.clone() }
             }
             Ex::Null | Ex::Num(_) | Ex::Str(..) | Ex::Hex(_) | Ex::Bool(_) | Ex::Date(_) | Ex::Time(_) | Ex::Timestamp(_) => "CONSTANT".into(),
             Ex::Bin(op, ..) => match op {
@@ -1837,6 +1876,10 @@ impl<'a> Compiler<'a> {
             },
             Ex::Var(n) => n.clone(),
             Ex::Sub(q) => {
+                if let Expr::Sub(s) = x {
+                    let c = &s.cols[0];
+                    (o.relation, o.rel_alias, o.owner) = (c.relation.clone(), c.rel_alias.clone(), c.owner.clone());
+                }
                 let mut b = &q.body;
                 loop {
                     match b {
@@ -1845,7 +1888,7 @@ impl<'a> Compiler<'a> {
                         Body::Select(s) => {
                             if let Some(Item::Ex(e, a)) = s.items.first() {
                                 let mut x = out_col("", "", d(Ty::Null));
-                                self.name_out(e, &mut x);
+                                self.name_out(e, &mut x, &Expr::Const(Value::Null));
                                 break a.clone().unwrap_or(x.name);
                             }
                             break String::new();
@@ -1883,7 +1926,7 @@ impl<'a> Compiler<'a> {
             cols: rel
                 .fields
                 .iter()
-                .map(|f| Col { name: f.name.clone(), expr: field_expr(f, slot), desc: f.desc.null_if(!f.not_null), base: rel.name.clone(), hidden: false })
+                .map(|f| Col { name: f.name.clone(), expr: field_expr(f, slot), desc: f.desc.null_if(!f.not_null), base: rel.name.clone(), hidden: false, origin: None })
                 .collect(),
         }
     }
@@ -1980,7 +2023,7 @@ impl<'a> Compiler<'a> {
                         let Some(s) = self.scopes.last() else { return Err(dsql(-104)) };
                         let vis = |r: std::ops::Range<usize>| -> Vec<Col> { s.items[r].iter().flat_map(|i| i.cols.iter().filter(|c| !c.hidden).cloned()).collect() };
                         let (mut lc, rc) = (vis(base..mid), vis(mid..s.items.len()));
-                        lc.extend(s.merged.iter().map(|m| Col { name: m.0.clone(), expr: m.1.clone(), desc: m.2, base: String::new(), hidden: false }));
+                        lc.extend(s.merged.iter().map(|m| Col { name: m.0.clone(), expr: m.1.clone(), desc: m.2, base: String::new(), hidden: false, origin: None }));
                         let names: Vec<String> = match cond {
                             JoinCond::Using(n) => n.clone(),
                             _ => lc.iter().map(|c| c.name.clone()).filter(|n| rc.iter().any(|c| c.name == *n)).collect(),
@@ -2055,6 +2098,7 @@ impl<'a> Compiler<'a> {
                 c.base = rel.name.clone();
             }
             item.rel = rel.name.clone();
+            item.cols.iter_mut().for_each(|c| c.origin = None);
             item.owner = rel.owner.clone();
             self.add_item(item)?;
             return Ok(j);
@@ -2079,7 +2123,7 @@ impl<'a> Compiler<'a> {
         let slot = self.slot();
         let mut lateral = BTreeSet::new();
         args.iter().for_each(|a| a.slots(&mut lateral));
-        let cols = outs.iter().enumerate().map(|(i, p)| Col { name: p.name.clone(), expr: Expr::Field(slot, i), desc: p.desc.null_if(!p.not_null), base: n.into(), hidden: false }).collect();
+        let cols = outs.iter().enumerate().map(|(i, p)| Col { name: p.name.clone(), expr: Expr::Field(slot, i), desc: p.desc.null_if(!p.not_null), base: n.into(), hidden: false, origin: None }).collect();
         self.add_item(ItemC { alias: alias.into(), rel: n.into(), owner: "SYSDBA".into(), cols, slot: None, qualified: false })?;
         let plan = Plan::Proc { slot, call: r, args, alias: alias.into() };
         Ok(Join::Leaf(Leaf { slot, plan: Some(Arc::new(plan)), rel: None, alias: alias.into(), lateral }))
@@ -2100,16 +2144,16 @@ impl<'a> Compiler<'a> {
         let cols = c.cols;
         let child = Arc::try_unwrap(c.plan).unwrap_or(Plan::Empty);
         let (slot, p) = self.project(child, c.outs);
-        let item = self.derived_item(alias, names, cols.iter().enumerate().map(|(i, c)| (c.alias.clone(), Expr::Field(slot, i), c.desc)).collect())?;
+        let item = self.derived_item(alias, names, cols.iter().enumerate().map(|(i, c)| (c.alias.clone(), Expr::Field(slot, i), c.desc, Some(c.clone()))).collect())?;
         Ok((Join::Leaf(Leaf { slot, plan: Some(Arc::new(p)), rel: None, alias: alias.into(), lateral }), item))
     }
-    fn derived_item(&self, alias: &str, names: &[String], cols: Vec<(String, Expr, Desc)>) -> Res<ItemC> {
+    fn derived_item(&self, alias: &str, names: &[String], cols: Vec<(String, Expr, Desc, Option<OutCol>)>) -> Res<ItemC> {
         if !names.is_empty() && names.len() != cols.len() {
             let c = if names.len() > cols.len() { "dsql_derived_table_more_columns" } else { "dsql_derived_table_less_columns" };
             return Err(dsql(-104).gds(c).s(alias));
         }
         let mut out: Vec<Col> = vec![];
-        for (i, (n, expr, desc)) in cols.into_iter().enumerate() {
+        for (i, (n, expr, desc, origin)) in cols.into_iter().enumerate() {
             let name = names.get(i).cloned().unwrap_or(n);
             if name.is_empty() && !alias.is_empty() {
                 return Err(dsql(-104).gds("dsql_command_err").gds("dsql_derived_field_unnamed").n(i as i32 + 1).s(alias));
@@ -2117,7 +2161,7 @@ impl<'a> Compiler<'a> {
             if !name.is_empty() && out.iter().any(|c| c.name == name) && !alias.is_empty() {
                 return Err(dsql(-104).gds("dsql_command_err").gds("dsql_derived_field_dup_name").s(&name).s(alias));
             }
-            out.push(Col { name, expr, desc, base: alias.into(), hidden: false });
+            out.push(Col { name, expr, desc, base: alias.into(), hidden: false, origin: origin.map(Arc::new) });
         }
         Ok(ItemC { alias: alias.into(), rel: alias.into(), owner: String::new(), cols: out, slot: None, qualified: false })
     }
@@ -2137,27 +2181,29 @@ impl<'a> Compiler<'a> {
             joins.iter().for_each(|j| j.slots(&mut slots));
             let guard: Vec<Slot> = slots.into_iter().collect();
             let mut cols = vec![];
-            let mut add = |n: String, e: Expr, t: Desc| {
+            let mut add = |n: String, e: Expr, t: Desc, o: Option<OutCol>| {
                 let e = if matches!(e, Expr::Field(..) | Expr::Guard(..)) { e } else { Expr::Guard(guard.clone(), Box::new(e)) };
-                cols.push((n, e, t));
+                cols.push((n, e, t, o));
             };
             for i in &s.items {
                 match i {
                     Item::Star => {
                         let sc = &self.scopes[me];
-                        sc.merged.iter().for_each(|m| add(m.0.clone(), m.1.clone(), m.2));
-                        sc.items.iter().flat_map(|i| i.cols.iter().filter(|c| !c.hidden)).for_each(|c| add(c.name.clone(), c.expr.clone(), c.desc));
+                        sc.merged.iter().for_each(|m| add(m.0.clone(), m.1.clone(), m.2, None));
+                        for i in &sc.items {
+                            i.cols.iter().filter(|c| !c.hidden).for_each(|c| add(c.name.clone(), c.expr.clone(), c.desc, Some(col_out(i, c))));
+                        }
                     }
                     Item::TableStar(a) => {
                         let i = self.scopes[me].items.iter().find(|i| i.alias == *a).ok_or_else(|| self.unknown_col(&[a.clone(), "*".into()]))?;
-                        i.cols.iter().for_each(|c| add(c.name.clone(), c.expr.clone(), c.desc));
+                        i.cols.iter().for_each(|c| add(c.name.clone(), c.expr.clone(), c.desc, Some(col_out(i, c))));
                     }
                     Item::Ex(e, al) => {
                         let (x, t) = self.scalar(e)?;
                         let mut o = out_col("", "", t);
                         o.alias = al.clone().unwrap_or_default();
-                        self.name_out(e, &mut o);
-                        add(o.alias, x, if t.ty == Ty::Null { d(Ty::Text(1)) } else { t });
+                        self.name_out(e, &mut o, &x);
+                        add(o.alias.clone(), x, if t.ty == Ty::Null { d(Ty::Text(1)) } else { t }, Some(o));
                     }
                 }
             }
@@ -2179,7 +2225,7 @@ impl<'a> Compiler<'a> {
         let c = self.ctes[i].clone();
         if let Some((slot, cols)) = &c.active {
             // Referência recursiva: lê o registro do nível anterior.
-            let cols = cols.iter().enumerate().map(|(k, (n, t))| (n.clone(), Expr::Field(*slot, k), *t)).collect();
+            let cols = cols.iter().enumerate().map(|(k, (n, t))| (n.clone(), Expr::Field(*slot, k), *t, None)).collect();
             let item = self.derived_item(alias, &[], cols)?;
             self.add_item(item)?;
             let s = self.slot();
@@ -2218,6 +2264,7 @@ impl<'a> Compiler<'a> {
         let parent = self.slot();
         let mark = self.nslots;
         let names: Vec<String> = (0..n).map(|k| c.cols.get(k).cloned().unwrap_or_else(|| anchors[0].2[k].alias.clone())).collect();
+        let origins = anchors[0].2.clone();
         let mut descs: Vec<Desc> = vec![];
         for k in 0..n {
             let ds: Vec<Desc> = anchors.iter().map(|a| a.2.get(k).map_or(d(Ty::Null), |c| c.desc)).collect();
@@ -2270,7 +2317,7 @@ impl<'a> Compiler<'a> {
         member.all_slots(&mut inner);
         inner.retain(|s| *s >= mark && *s != out);
         let plan = Plan::Recursive { anchor, member, out, parent, inner: inner.into_iter().collect() };
-        let item = self.derived_item(alias, &[], names.into_iter().enumerate().map(|(k, nm)| (nm, Expr::Field(out, k), descs[k])).collect())?;
+        let item = self.derived_item(alias, &[], names.into_iter().enumerate().map(|(k, nm)| (nm, Expr::Field(out, k), descs[k], origins.get(k).cloned())).collect())?;
         Ok((Join::Leaf(Leaf { slot: out, plan: Some(Arc::new(plan)), rel: None, alias: alias.into(), lateral: BTreeSet::new() }), item))
     }
 
@@ -2300,8 +2347,13 @@ fn cmp_of(op: BinOp) -> Cmp {
 fn pick_coll(a: &Desc, b: &Desc) -> charset::Coll {
     if a.coll.id != 0 { a.coll } else { b.coll }
 }
-pub fn sort_key((expr, t): Typed, o: &OrderItem) -> SortKey {
-    SortKey { expr, class: KeyClass::of(&t), desc: o.desc, nulls_first: o.nulls_first.unwrap_or(!o.desc) }
+/// Arrays não têm ordem.
+pub fn sortable(t: &Desc) -> Res<()> {
+    if t.is_array() { Err(gds("invalid_sort_datatype").s(t.name())) } else { Ok(()) }
+}
+pub fn sort_key((expr, t): Typed, o: &OrderItem) -> Res<SortKey> {
+    sortable(&t)?;
+    Ok(SortKey { expr, class: KeyClass::of(&t), desc: o.desc, nulls_first: o.nulls_first.unwrap_or(!o.desc) })
 }
 fn ordinal(e: &Ex) -> Option<usize> {
     match e {
@@ -2316,6 +2368,10 @@ pub fn out_col(name: &str, alias: &str, desc: Desc) -> OutCol {
     OutCol { desc, name: name.into(), alias: alias.into(), relation: String::new(), rel_alias: String::new(), owner: String::new() }
 }
 fn col_out(i: &ItemC, c: &Col) -> OutCol {
+    if let Some(o) = &c.origin {
+        let rel_alias = if i.alias == o.relation { String::new() } else { i.alias.clone() };
+        return OutCol { desc: c.desc, alias: c.name.clone(), rel_alias, ..(**o).clone() };
+    }
     OutCol {
         desc: c.desc,
         name: c.name.clone(),
@@ -2378,6 +2434,9 @@ fn arith_type(op: BinOp, x: Typed, y: Typed) -> Res<Typed> {
     let bad = |n: &str| Err(gds("dsql_error").gds("expression_eval_err").gds(n));
     if (a.is_text() || b.is_text()) && !a.is_dt() && !b.is_dt() {
         return bad(err_s);
+    }
+    if a.is_array() || b.is_array() {
+        return Err(dsql(-607).gds("dsql_no_blob_array"));
     }
     let bx = |x: Typed, y: Typed| (Box::new(x.0), Box::new(y.0));
     if a.is_dt() || b.is_dt() {

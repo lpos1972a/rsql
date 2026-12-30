@@ -664,6 +664,10 @@ impl Conn {
                 Ok(()) => return,
                 Err(e) => Err(e),
             },
+            Packet::GetSlice { tx, id, len, sdl } => match self.get_slice(tx, id, len, &sdl) {
+                Ok(()) => return,
+                Err(e) => Err(e),
+            },
             p => self.simple(p),
         };
         match r {
@@ -1081,6 +1085,17 @@ impl Conn {
                 lock(&self.formats).remove(&h);
                 ok(0)
             }
+            Packet::PutSlice { tx, id, sdl, data } => {
+                self.tx(tx)?;
+                let ty = self.slice_type(&sdl)?;
+                let n = data.len();
+                let vals = self.incoming(data, &vec![sdl.fmt; n], &vec![ty.elem; n])?;
+                let s = self.att()?.sess();
+                let vals = vals.into_iter().map(|(v, _)| cast(&crate::array::unpad(v, &ty.elem), &ty.elem, &s)).collect::<Res<_>>()?;
+                let old = if id == 0 { None } else { Some(self.ids.get(&id).ok_or_else(|| gds("bad_segstr_id"))?) };
+                let b = sdl.put(ty, old.map(|b| &**b), vals)?;
+                Ok((0, self.remember(b), vec![]))
+            }
             Packet::Unsupported(w) => unsupported(w),
             _ => Err(gds("wish_list")),
         }
@@ -1259,9 +1274,42 @@ impl Conn {
         self.ids.insert(id, b);
         id
     }
+    /// Tipo da coluna a que uma fatia se refere.
+    fn slice_type(&self, s: &crate::array::Sdl) -> Res<crate::array::ArrayTy> {
+        let c = self.att()?.catalog();
+        let r = c.relations.get(&s.relation).ok_or_else(|| gds("random").s("relation for array not known"))?;
+        match r.field(&s.field).map(|f| f.desc.ty) {
+            Some(Ty::Array(t)) => Ok(t),
+            Some(_) => Err(gds("invalid_dimension").n(0).n(1)),
+            None => Err(gds("random").s("field for array not known")),
+        }
+    }
+    fn get_slice(&mut self, tx: u32, id: u64, len: usize, sdl: &[u8]) -> Res<()> {
+        self.tx(tx)?;
+        let sdl = crate::array::Sdl::parse(sdl)?;
+        // O valor se descreve sozinho; a coluna só diz o charset dos textos.
+        let desc = self.slice_type(&sdl).map_or(Desc::new(Ty::Null), |t| t.elem);
+        let vals = sdl.get(self.ids.get(&id).ok_or_else(|| gds("bad_segstr_id"))?, len)?;
+        let start = self.o.b.len();
+        let n = (vals.len() * sdl.stride()) as i32;
+        self.o.int(60).int(n).int(n);
+        let col = OutCol { desc, name: String::new(), alias: String::new(), relation: String::new(), rel_alias: String::new(), owner: String::new() };
+        for v in vals {
+            // Um CHAR nunca gravado é binário: todos os bytes são zero.
+            if matches!(sdl.fmt.blr, 14 | 15) && matches!(&v, Value::Str(s) if s.starts_with('\0') && s.trim_end_matches('\0').is_empty()) {
+                self.o.opaque(&vec![0; sdl.fmt.len]);
+                continue;
+            }
+            if let Err(e) = self.put_fields(std::slice::from_ref(&col), &[v], &[sdl.fmt], false) {
+                self.o.b.truncate(start);
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
     /// Conteúdo de um blob, no charset da conexão quando for texto.
     fn blob_bytes(&self, id: u64, bpb: &[u8]) -> Res<Vec<u8>> {
-        let b = self.ids.get(&id).ok_or_else(|| gds("bad_segstr_id"))?;
+        let b = self.ids.get(&id).filter(|b| b.sub != crate::array::SUB).ok_or_else(|| gds("bad_segstr_id"))?;
         let (mut sub, mut to) = (b.sub, self.att()?.cs.get());
         for (t, v) in clumps(bpb.get(1..).unwrap_or(&[]), false) {
             let n = v.iter().rev().fold(0i32, |a, x| a << 8 | *x as i32);
@@ -1312,6 +1360,10 @@ impl Conn {
                                 d = Desc { ty: Ty::Blob(1), cs: w.cs, ..d };
                                 Value::Blob(b.retag(1, w.cs))
                             }
+                            Some(w) if w.is_array() && b.sub == crate::array::SUB => {
+                                d.ty = w.ty;
+                                Value::Blob(b)
+                            }
                             _ => Value::Blob(b),
                         }
                     }
@@ -1351,6 +1403,7 @@ impl Conn {
             Ty::Timestamp => 510,
             Ty::TimeTz => 32756,
             Ty::TimestampTz => 32754,
+            Ty::Array(_) => 540,
             Ty::Blob(b) => {
                 s.sub = b as i32;
                 if b == 1 {
@@ -1859,7 +1912,13 @@ impl Conn {
         let counts = s.counts;
         let cs = self.att()?.cs.get();
         let enc = |s: &str| charset::encode(cs, s).unwrap_or_else(|| s.as_bytes().to_vec());
-        let binds: Vec<OutCol> = p.params.iter().map(|d| crate::compile::out_col("", "", *d)).collect();
+        let binds: Vec<OutCol> = p.params.iter().enumerate().map(|(i, d)| {
+            let mut c = crate::compile::out_col("", "", *d);
+            if let Some((r, f)) = p.array_params.get(&i) {
+                (c.relation, c.name) = (r.clone(), f.clone());
+            }
+            c
+        }).collect();
         let mut vars: Option<&[OutCol]> = None;
         let mut start = 0usize;
         let mut i = 0;
