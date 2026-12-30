@@ -3,4 +3,4 @@ target/
 *.wal.*
 __pycache__/
 *.fdb.lock
-data/security.json
+security.json
