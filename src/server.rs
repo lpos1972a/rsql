@@ -30,6 +30,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Confina os bancos ao diretório de dados.
     pub restrict: bool,
+    /// Diretórios onde tabelas externas podem ter arquivos, já resolvidos. Vazio as desativa.
+    pub external: Vec<PathBuf>,
     pub sync: bool,
     /// Recusa clientes que não cifram a conexão.
     pub require_crypt: bool,

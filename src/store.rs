@@ -2423,7 +2423,7 @@ mod tests {
         let tx = db.begin(1, RW);
         tx.alter(|c| {
             let id = c.new_id();
-            c.relations.insert("T".into(), Arc::new(Relation { id, name: "T".into(), kind: RelKind::Table, fields: vec![], next_field: 2, constraints: vec![], view: None, owner: "X".into(), definer: None, comment: None }));
+            c.relations.insert("T".into(), Arc::new(Relation { id, name: "T".into(), kind: RelKind::Table, fields: vec![], next_field: 2, constraints: vec![], view: None, owner: "X".into(), definer: None, file: None, comment: None }));
             c.indexes.insert("I".into(), Arc::new(Index { id: 7, name: "I".into(), table: "T".into(), cols: vec![], expr: None, cond: None, unique: true, desc: false, active: true, comment: None }));
             Ok(())
         })

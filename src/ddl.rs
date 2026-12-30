@@ -14,6 +14,14 @@ use crate::value::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// Um arquivo externo não guarda blobs nem arrays.
+fn storable(rel: &Relation, col: &str, d: &Desc) -> Res<()> {
+    if rel.kind != RelKind::External || !(d.is_blob() || d.is_array()) {
+        return Ok(());
+    }
+    Err(gds("sqlerr").n(-607).gds("dsql_command_err").gds("dsql_type_not_supp_ext_tab").s(if d.is_array() { "ARRAY" } else { "BLOB" }).s(&rel.name).s(col))
+}
+
 /// (evento, tipo de objeto, nome, mensagem de falha)
 fn describe(d: &Ddl) -> (String, &'static str, String, &'static str) {
     let m = |mode: &Mode, k: &'static str, n: &str, f: [&'static str; 4]| {
@@ -113,7 +121,7 @@ impl Att {
         trig(true)?;
         x.run(d).map_err(|e| {
             // Dependências são conferidas à parte, sem citar o comando.
-            if e.first() == code_of("no_delete").unwrap_or(0) && e.is("dependency") || e.is("cannot_make_not_null") {
+            if e.first() == code_of("no_delete").unwrap_or(0) && e.is("dependency") || e.is("cannot_make_not_null") || e.is("extfile_uns_op") || e.is("del_last_field") {
                 return gds("no_meta_update").chain(&e);
             }
             // Falhas do gerente de usuários chegam sem o cabeçalho de metadados.
@@ -200,14 +208,11 @@ impl D<'_> {
         let a = self.a;
         match d {
             Ddl::CreateTable { name, recreate, gtt, external, cols, cons, definer } => {
-                if external.is_some() {
-                    return unsupported("EXTERNAL FILE tables");
-                }
                 self.can_create(ObjKind::Table, "TABLE")?;
                 if *recreate && self.cat().relations.contains_key(name) {
                     self.drop_rel(name, false)?;
                 }
-                self.create_table(name, *gtt, cols, cons, *definer)
+                self.create_table(name, *gtt, external.as_deref(), cols, cons, *definer)
             }
             Ddl::AlterTable(n, ops) => {
                 let r = self.cat().relations.get(n).cloned().filter(|r| !r.is_view()).ok_or_else(|| dsql(-607).gds("dsql_command_err").gds("dsql_table_not_found").s(n))?;
@@ -538,12 +543,13 @@ impl D<'_> {
         })
     }
 
-    fn create_table(&self, name: &str, gtt: GttKind, cols: &[ColDef], cons: &[ConDef], definer: Option<bool>) -> Res<()> {
+    fn create_table(&self, name: &str, gtt: GttKind, file: Option<&str>, cols: &[ColDef], cons: &[ConDef], definer: Option<bool>) -> Res<()> {
         let cat = self.cat();
         if cat.relations.contains_key(name) || cat.procedures.contains_key(name) || system_relations().contains_key(name) {
             return Err(gds("dyn_dup_table").s(name));
         }
         let kind = match gtt {
+            GttKind::None if file.is_some() => RelKind::External,
             GttKind::None => RelKind::Table,
             GttKind::DeleteRows => RelKind::GttDelete,
             GttKind::PreserveRows => RelKind::GttPreserve,
@@ -551,7 +557,7 @@ impl D<'_> {
         let id = self.alter(|c| {
             let id = c.new_id();
             let r = Relation {
-                id, name: name.into(), kind, fields: vec![], next_field: 0, constraints: vec![], view: None, owner: self.a.user.clone(), definer, comment: None,
+                id, name: name.into(), kind, fields: vec![], next_field: 0, constraints: vec![], view: None, owner: self.a.user.clone(), definer, file: file.map(str::to_string), comment: None,
             };
             c.relations.insert(name.into(), Arc::new(r));
             Ok(id)
@@ -584,6 +590,7 @@ impl D<'_> {
         // Colunas calculadas voltam à posição declarada.
         self.update_rel(name, |r| {
             r.fields.sort_by_key(|f| cols.iter().position(|c| c.name == f.name));
+            r.fields.iter_mut().enumerate().for_each(|(i, f)| f.id = i);
             Ok(())
         })?;
         let all: Vec<ConDef> = cols.iter().flat_map(|c| c.constraints.iter().cloned()).chain(cons.iter().cloned()).collect();
@@ -615,6 +622,7 @@ impl D<'_> {
             let (d, dom, nn) = comp.type_desc(t)?;
             (f.desc, f.domain, f.not_null) = (d, dom, nn);
             f.collate = t.collate.clone();
+            storable(&rel, &c.name, &f.desc)?;
         }
         if let Some(e) = &c.computed {
             let slot = comp.slot();
@@ -726,7 +734,14 @@ impl D<'_> {
             }
             ConKind::Unique(v) => ConType::Unique { index: index(v, true, "RDB$")? },
             ConKind::Foreign { cols, table: pt, refs, on_update, on_delete } => {
-                let p = self.cat().relations.get(pt).cloned().ok_or_else(|| dsql(-607).gds("dsql_command_err").gds("reftable_requires_pk"))?;
+                let no_key = || dsql(-607).gds("dsql_command_err").gds("reftable_requires_pk");
+                let p = self.cat().relations.get(pt).cloned().ok_or_else(no_key)?;
+                if rel.kind == RelKind::External {
+                    if refs.is_empty() && p.primary().is_none() {
+                        return Err(no_key());
+                    }
+                    return Err(gds("dyn_cant_use_in_foreignkey").s(format!("external table \"{table}\"")));
+                }
                 if (p.kind == RelKind::Table) != (rel.kind == RelKind::Table) {
                     return Err(gds("dyn_wrong_gtt_scope").s(table).s(pt));
                 }
@@ -836,7 +851,17 @@ impl D<'_> {
                 }
                 Ok(())
             }
-            AlterOp::AddCon(c) => self.add_con(table, c),
+            AlterOp::AddCon(c) => {
+                // Em uma tabela que já existe, a chave primária não muda a nulidade das colunas.
+                if let ConKind::Primary(v) = &c.kind {
+                    let cat = self.cat();
+                    let no_null = |f: &Field| f.not_null || f.domain.as_ref().and_then(|d| cat.domains.get(d)).is_some_and(|d| d.not_null);
+                    if let Some(f) = v.iter().filter_map(|n| cat.relations[table].field(n)).find(|f| !no_null(f)) {
+                        return Err(gds("random").s(format!("Column: {} not defined as NOT NULL - cannot be used in PRIMARY KEY constraint definition", f.name)));
+                    }
+                }
+                self.add_con(table, c)
+            }
             AlterOp::DropCon(n) => self.drop_con(table, n),
             AlterOp::Drop(n) => {
                 let f = rel.field(n).ok_or_else(|| gds("dyn_column_does_not_exist").s(n).s(table))?;
@@ -900,6 +925,7 @@ impl D<'_> {
                     return Err(gds("dyn_cannot_addrem_computed").s(n));
                 }
                 let (d, dom, _) = self.comp("").type_desc(t)?;
+                storable(&rel, n, &d)?;
                 can_convert(n, &f.desc, &d)?;
                 set(&|f| {
                     f.desc = d;
@@ -1147,7 +1173,7 @@ impl D<'_> {
             let trig = if check { (c.count("CHECK_"), c.count("CHECK_")).0 } else { 0 };
             let r = Relation {
                 id, name: name.into(), kind: RelKind::View, fields, next_field, constraints: vec![], view: Some(ViewDef { text: q.text.clone(), check, trig, cols: names.to_vec() }),
-                owner: old.as_ref().map_or(self.a.user.clone(), |o| o.owner.clone()), definer: None, comment: old.and_then(|o| o.comment.clone()),
+                owner: old.as_ref().map_or(self.a.user.clone(), |o| o.owner.clone()), definer: None, file: None, comment: old.and_then(|o| o.comment.clone()),
             };
             c.relations.insert(name.into(), Arc::new(r));
             Ok(())

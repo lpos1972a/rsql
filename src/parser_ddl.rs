@@ -756,9 +756,10 @@ impl Parser<'_> {
     fn create_table(&mut self, mode: Mode, mut gtt: GttKind) -> Res<Ddl> {
         let name = self.ident()?;
         let mut external = None;
-        if self.eat("EXTERNAL") {
+        if matches!(gtt, GttKind::None) && self.eat("EXTERNAL") {
             self.eat("FILE");
-            external = Some(self.string()?);
+            // Um nome vazio cria uma tabela comum, como no Firebird.
+            external = Some(self.string()?).filter(|f| !f.trim().is_empty());
         }
         self.expect("(")?;
         let (mut cols, mut cons) = (vec![], vec![]);

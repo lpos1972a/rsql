@@ -264,6 +264,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 let ty = match r.kind {
                     RelKind::View => 1,
                     RelKind::System if r.name.starts_with("MON$") || r.name.starts_with("SEC$") => 3,
+                    RelKind::External => 2,
                     RelKind::GttPreserve => 4,
                     RelKind::GttDelete => 5,
                     _ => 0,
@@ -271,6 +272,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 put(vec![
                     ("RDB$VIEW_SOURCE", r.view.as_ref().map_or(Value::Null, |v| s(&v.text))),
                     ("RDB$DESCRIPTION", os(&r.comment)),
+                    ("RDB$EXTERNAL_FILE", os(&r.file)),
                     ("RDB$RELATION_ID", n(r.id)),
                     ("RDB$SYSTEM_FLAG", n(sys as i32)),
                     ("RDB$DBKEY_LENGTH", n(8)),

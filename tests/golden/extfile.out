@@ -1,0 +1,376 @@
+Statement failed, SQLSTATE = 23000
+validation error for column "TX"."C", value "*** null ***"
+After line 7 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 22001
+arithmetic exception, numeric overflow, or string truncation
+-string right truncation
+-expected length 5, actual 12
+After line 8 in file /tmp/extfile.sql
+
+A                 B C      NL     
+====== ============ ====== ====== 
+ab                1 x      
+      
+três              0 z             
+                  0 z             
+
+
+                COUNT 
+===================== 
+                    1 
+
+
+                COUNT 
+===================== 
+                    3 
+
+
+      S            I                     B                       D              F      BO          DT            TM                        TS            N                    N2                                            I1                    DF16                                         DF                                             TZ                                                       TSZ V      O      
+======= ============ ===================== ======================= ============== ======= =========== ============= ========================= ============ ===================== ============================================= ======================= ========================================== ============================================== ========================================================= ====== ====== 
+     -2            3                     4       1.500000000000000      2.5000000 <true>  2020-01-02 BLOB :05.6780 2020-01-02 BLOB :05.6000          1.25                -3.125                                            99                     1.5                                        2.5 BLOB :05.0000 America/Sao_Paulo                2020-01-02 BLOB :05.0000 -03:00                           abc    0102   
+      7            0                     0       0.000000000000000      0.0000000 <false> 1858-11-17 BLOB :00.0000 1858-11-17 BLOB :00.0000          0.00                 0.000                                             0                  0E-398                                    0E-6176 BLOB :00.0000 -23:59                           1858-11-16 BLOB :00.0000 -23:59                                  2020   
+
+Statement failed, SQLSTATE = 42000
+Cannot update rows in external files.
+After line 17 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+Cannot delete rows from external files.
+After line 19 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+Cannot update rows in external files.
+After line 21 in file /tmp/extfile.sql
+
+A                 B C      
+====== ============ ====== 
+r                79 z      
+
+
+A                 B 
+====== ============ 
+ab                1 
+três              0 
+                  0 
+m                77 
+u                78 
+r                79 
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-WITH LOCK can be used only with a single physical table
+After line 26 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-WITH LOCK can be used only with a single physical table
+After line 27 in file /tmp/extfile.sql
+
+A                 B C      
+====== ============ ====== 
+m                77 z      
+u                78 z      
+r                79 z      
+s                80 k      
+s                81 k      
+
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-Operation not supported for EXTERNAL FILE table E1
+After line 31 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-Operation not supported for EXTERNAL FILE table E2
+After line 32 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-CREATE TABLE E3 failed
+-SQL error code = -607
+-Invalid command
+-"REFERENCES table" without "(column)" requires PRIMARY KEY on referenced table
+After line 33 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = HY004
+unsuccessful metadata update
+-CREATE TABLE E4 failed
+-SQL error code = -607
+-Invalid command
+-Data type BLOB is not supported for EXTERNAL TABLES. Relation 'E4', field 'A'
+After line 34 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = HY004
+unsuccessful metadata update
+-CREATE TABLE E5 failed
+-SQL error code = -607
+-Invalid command
+-Data type ARRAY is not supported for EXTERNAL TABLES. Relation 'E5', field 'A'
+After line 35 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 35
+-external
+At line 41 in file /tmp/extfile.sql
+
+           A                     B 
+============ ===================== 
+           1                     2 
+
+
+           A B      
+============ ====== 
+           1 x      
+           2 y      
+
+
+           A 
+============ 
+           1 
+
+Statement failed, SQLSTATE = 42S22
+unsuccessful metadata update
+-ALTER TABLE TX failed
+-column C does not exist in table/view TX
+After line 54 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-ALTER TABLE TX failed
+-Column: A not defined as NOT NULL - cannot be used in PRIMARY KEY constraint definition
+After line 56 in file /tmp/extfile.sql
+
+NL     A                         BB            Z 
+====== ====== ===================== ============ 
+
+      ab       2314885908236599297  -1430031756 
+       s        2314885530818453626    538976288 
+                2314885861530935328    538976288 
+                2314885530818453621    538976288 
+           N    2314885530818453536    538976288 
+       O        2314885530818453536           80 
+Q      k        2314885530818453536    538976363 
+           t              538976288    538976340 
+                        22013812768    538976340 
+
+
+A      
+====== 
+ab     
+s      
+       
+       
+    N  
+O      
+k      
+    t  
+       
+       
+
+Statement failed, SQLSTATE = 25006
+attempted update during read-only transaction
+After line 72 in file /tmp/extfile.sql
+
+                COUNT 
+===================== 
+                   10 
+
+Statement failed, SQLSTATE = 25006
+attempted update during read-only transaction
+After line 76 in file /tmp/extfile.sql
+
+PLAN SORT (TX NATURAL)
+
+PLAN HASH (T NATURAL, U NATURAL)
+
+A      
+====== 
+ab     
+s      
+       
+       
+       
+       
+    N  
+O      
+k      
+    t  
+       
+       
+
+
+C                 I N      
+====== ============ ====== 
+é                7 x      
+
+
+C      D      
+====== ====== 
+abcd   efg    
+
+
+                COUNT 
+===================== 
+                    1 
+
+
+C      D      
+====== ====== 
+abcd   efg    
+ hiw   xyz    
+
+
+C      
+====== 
+Statement failed, SQLSTATE = 22000
+Malformed string
+After line 127 in file /tmp/extfile.sql
+
+V      
+====== 
+abc    
+abcd 
+zzzz 
+
+
+ CHAR_LENGTH 
+============ 
+           3 
+           4 
+           4 
+
+
+          ID            Y 
+============ ============ 
+           1          2.5 
+           2          0.0 
+
+Statement failed, SQLSTATE = 23000
+validation error for column "D2"."ID", value "*** null ***"
+After line 137 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 23000
+validation error for column "D2"."ID", value "-1"
+After line 137 in file /tmp/extfile.sql
+
+          ID 
+============ 
+           7 
+
+
+           A                     B            C 
+============ ===================== ============ 
+           1                     2            2 
+
+
+A      
+====== 
+c      
+
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-ALTER TABLE G1 failed
+-Can't use external table "G1" in FOREIGN KEY constraint
+After line 147 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-Operation not supported for EXTERNAL FILE table G1
+After line 148 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = HY004
+unsuccessful metadata update
+-ALTER TABLE G1 failed
+-SQL error code = -607
+-Invalid command
+-Data type BLOB is not supported for EXTERNAL TABLES. Relation 'G1', field 'BL'
+After line 149 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-Operation not supported for EXTERNAL FILE table G1
+After line 151 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-Operation not supported for EXTERNAL FILE table G1
+After line 152 in file /tmp/extfile.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-last column in a table cannot be deleted
+After line 155 in file /tmp/extfile.sql
+
+           N 
+============ 
+        1000 
+
+
+           N 
+============ 
+        1001 
+
+
+B            C                     D 
+====== ======= ===================== 
+abc          0                     5 
+             7                     0 
+
+
+           A            B C      
+============ ============ ====== 
+           1            4 éa     
+           1            0        
+
+
+A      U      I                   F       N                                             M B1     V      
+====== ====== ====== ============== ======= ============================================= ====== ====== 
+acae   açãé   ca          1.1000000    99.9                 123456789012345678901234.5678 010203 04     
+                          3.3000000     0.0                                        0.0000 202020        
+
+
+A                          B C31        C32 
+====== ===================== ====== ======= 
+a                          1 z            2 
+
+
+A                          B C30        C31 
+====== ===================== ====== ======= 
+a                          1 z            2 
+
+
+                COUNT 
+===================== 
+                    0 
+
+Rolling back work.
+
+A      U      I                   F       N                                             M B1     V      
+====== ====== ====== ============== ======= ============================================= ====== ====== 
+acae   açãé   ca          1.1000000    99.9                 123456789012345678901234.5678 010203 04     
+                          3.3000000     0.0                                        0.0000 202020        
+açãé   açãé   çã          0.0000000     0.0                                        0.0000 202020        
+
+
+                COUNT 
+===================== 
+                    2 
+
+
+                COUNT 
+===================== 
+                    2 
+
+Rolling back work.
+
+           B C      J      
+============ ====== ====== 
+           4 x             
+           4               
+           0        1      
+
+
+           A            B            C            D 
+============ ============ ============ ============ 
+           1            4            2            0 
+           1            0            2            0 
+           1            0            2            1 
+           1            1            2            1 
+
+
+           B            D 
+============ ============ 
+           4            0 
+           0            0 
+           0            1 
+           1            1 
+

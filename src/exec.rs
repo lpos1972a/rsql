@@ -141,6 +141,8 @@ pub struct Att {
     pub server: RefCell<std::sync::Weak<crate::server::Server>>,
     /// Conexões abertas por EXECUTE STATEMENT ... ON EXTERNAL.
     pub ext: crate::external::ExtConns,
+    /// Arquivo externo em que a instrução corrente está gravando.
+    pub ext_file: RefCell<Option<crate::extfile::Writer>>,
 }
 
 impl Att {
@@ -154,7 +156,7 @@ impl Att {
             ctx_session: RefCell::default(), ctx_tx: RefCell::default(), gtt: RefCell::default(), cur_tx: Cell::new(0),
             cancel: Arc::new(AtomicBool::new(false)), deadline: Cell::new(None), own_timeout: Cell::new(false), stmt_timeout: Cell::new(0), idle_timeout: Cell::new(0),
             depth: Cell::new(0), units: RefCell::default(), rels: RefCell::default(), similar: RefCell::default(), events: RefCell::default(),
-            named: RefCell::default(), client, sec, binds: RefCell::default(), no_triggers: Cell::new(false), server: RefCell::default(), ext: RefCell::default(),
+            named: RefCell::default(), client, sec, binds: RefCell::default(), no_triggers: Cell::new(false), server: RefCell::default(), ext: RefCell::default(), ext_file: RefCell::default(),
         }
     }
     /// Conexão interna para avaliar expressões de índices.
@@ -286,6 +288,7 @@ impl Att {
             RelKind::Table => return self.db.table(rel.id).ok_or_else(|| gds("relnotdef").s(&rel.name)),
             RelKind::GttPreserve => (0, rel.id),
             RelKind::GttDelete => (tx.id, rel.id),
+            RelKind::External => return Err(gds("extfile_uns_op").s(&rel.name)),
             _ => return Err(gds("relnotdef").s(&rel.name)),
         };
         if let Some(t) = self.gtt.borrow().get(&key) {
@@ -302,6 +305,7 @@ impl Att {
     pub fn table_len(&self, rel: &Relation) -> usize {
         match rel.kind {
             RelKind::Table => self.db.table(rel.id).map_or(0, |t| t.read().len()),
+            RelKind::External => self.ext_len(rel),
             _ => 100,
         }
     }
@@ -1013,6 +1017,7 @@ enum St {
     Closed,
     Dual(bool),
     Scan(Box<ScanSt>),
+    File(Box<crate::extfile::Scan>),
     Rows(Vec<Rec>, usize),
     Saved(Vec<Saved>, usize),
     /// Ordenados, com os blobs que os arquivos temporários citam.
@@ -1097,6 +1102,15 @@ impl Cur {
         self.st = match &*plan {
             Plan::Dual => St::Dual(true),
             Plan::Empty => St::Dual(false),
+            Plan::Scan { rel, access, .. } if rel.kind == RelKind::External => {
+                let mut s = a.ext_scan(rel)?;
+                if let Access::DbKey(e) = access {
+                    let v = a.eval(e, f)?;
+                    let k = if v.is_null() { None } else { funcs::split_dbkey(&v.bytes(&a.sess())) };
+                    s.only(k.filter(|k| k.0 == rel.id).map(|k| k.1))?;
+                }
+                St::File(Box::new(s))
+            }
             Plan::Scan { rel, access, .. } => St::Scan(Box::new(open_scan(a, f, rel, access)?)),
             Plan::Sys { rel, .. } => St::Rows(sys::rows(a, f, rel)?.into_iter().enumerate().map(|(i, row)| Rec { row, rel: rel.id, recno: i as u64 + 1 }).collect(), 0),
             Plan::Proc { call, args, .. } => {
@@ -1266,6 +1280,10 @@ impl Cur {
                 Ok(std::mem::take(b))
             }
             Plan::Scan { slot, rel, .. } => {
+                if let St::File(s) = st {
+                    f.slots[*slot] = s.next()?.map(|(recno, row)| Rec { row: row.into(), rel: rel.id, recno });
+                    return Ok(f.slots[*slot].is_some());
+                }
                 let St::Scan(s) = st else { return Ok(false) };
                 if s.pos >= s.buf.len() && !s.refill(a)? {
                     f.slots[*slot] = None;

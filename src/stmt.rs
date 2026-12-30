@@ -239,6 +239,8 @@ impl Att {
         self.enter(tx);
         self.now.set(dt::now_utc());
         self.depth.set(0);
+        // O arquivo pode ter sido trocado por outro com o mesmo nome.
+        self.ext_file.take();
         let t = self.stmt_timeout.get();
         self.deadline.set((t > 0).then(|| Instant::now() + Duration::from_millis(t as u64)));
         let mut tries = 0;

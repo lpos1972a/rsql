@@ -1805,7 +1805,7 @@ impl<'a> Compiler<'a> {
             outs = (0..old.len()).map(|i| Expr::Field(slot, i)).collect();
         }
         if t.lock {
-            let Some((slot, rel)) = target.clone() else {
+            let Some((slot, rel)) = target.clone().filter(|t| t.1.kind != RelKind::External) else {
                 return Err(dsql(-104).gds("dsql_wlock_simple"));
             };
             plan = Plan::Lock { child: Arc::new(plan), slot, rel, skip_locked: t.skip_locked };

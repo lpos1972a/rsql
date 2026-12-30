@@ -39,6 +39,8 @@ pub enum RelKind {
     View,
     GttDelete,
     GttPreserve,
+    /// Registros em um arquivo fora do banco.
+    External,
     System,
 }
 
@@ -78,6 +80,9 @@ pub struct Relation {
     pub definer: Option<bool>,
     #[serde(default)]
     pub comment: Option<String>,
+    /// Arquivo de uma tabela externa.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -410,7 +415,7 @@ pub fn system_relations() -> &'static BTreeMap<String, Arc<Relation>> {
                     view: None,
                     owner: "SYSDBA".into(),
                     definer: None,
-                    comment: None,
+                    file: None, comment: None,
                 }),
             );
         }

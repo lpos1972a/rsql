@@ -282,9 +282,13 @@ impl Att {
         let mut rec = new.take().unwrap_or_else(|| Rec::of(vec![]));
         if !r.rel.is_view() {
             self.validate(c, r, &rec.row, false)?;
-            let t = self.table(&r.rel, &c.tx)?;
-            rec.recno = self.write(c, &t, || t.insert(&self.db, c.tx.id, rec.row.clone()))?.unwrap_or(0);
-            c.tx.log(&t, rec.recno);
+            if r.rel.kind == RelKind::External {
+                rec.recno = self.ext_insert(&r.rel, &rec.row)?;
+            } else {
+                let t = self.table(&r.rel, &c.tx)?;
+                rec.recno = self.write(c, &t, || t.insert(&self.db, c.tx.id, rec.row.clone()))?.unwrap_or(0);
+                c.tx.log(&t, rec.recno);
+            }
             self.check_parents(c, r, &rec.row, None)?;
         }
         let mut new = Some(rec.clone());
@@ -297,6 +301,9 @@ impl Att {
         let mut new = Some(Rec { row: vals.into(), rel: r.rel.id, recno: old.recno });
         self.fire(c, r, true, 'U', Some(old), &mut new)?;
         let rec = new.take().unwrap_or_else(|| old.clone());
+        if r.rel.kind == RelKind::External {
+            return Err(gds("ext_file_modify"));
+        }
         if !r.rel.is_view() {
             self.validate(c, r, &rec.row, true)?;
             let t = self.table(&r.rel, &c.tx)?;
@@ -314,6 +321,9 @@ impl Att {
     fn delete_row(&self, c: &Ctx, r: &RelC, old: &Rec) -> Res<bool> {
         self.can_write(c, &r.rel)?;
         self.fire(c, r, true, 'D', Some(old), &mut None)?;
+        if r.rel.kind == RelKind::External {
+            return Err(gds("ext_file_delete"));
+        }
         if !r.rel.is_view() {
             let t = self.table(&r.rel, &c.tx)?;
             if self.write(c, &t, || t.write(&self.db, c.snap(), old.recno, None))?.is_none() {
@@ -327,6 +337,9 @@ impl Att {
     }
     /// Reescreve todos os registros de uma tabela, para mudanças de estrutura.
     pub fn rewrite(&self, c: &Ctx, rel: &Relation, mut f: impl FnMut(Vec<Value>) -> Res<Vec<Value>>) -> Res<()> {
+        if rel.kind == RelKind::External {
+            return Ok(());
+        }
         let t = self.table(rel, &c.tx)?;
         let c = Ctx { tx: c.tx.clone(), snap: self.db.take_snap() };
         let (mut from, end) = (Some(0), t.read().next_recno());
@@ -975,6 +988,9 @@ impl Run<'_, '_> {
     }
     /// Versão atual do registro, que um gatilho pode ter mudado durante a instrução.
     fn fresh(&self, f: &Frame, r: Rec) -> Res<Option<Rec>> {
+        if self.d.target.rel.kind == RelKind::External {
+            return Ok(Some(r));
+        }
         let t = self.att.table(&self.d.target.rel, &f.ctx.tx)?;
         Ok(t.get(&self.att.db, f.ctx.snap(), r.recno)?.map(|row| Rec { row, ..r }))
     }

@@ -16,6 +16,7 @@ pub mod error;
 pub mod events;
 pub mod exec;
 pub mod external;
+pub mod extfile;
 pub mod funcs;
 pub mod lexer;
 pub mod optimizer;

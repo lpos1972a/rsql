@@ -1,7 +1,7 @@
 //! Formas compiladas: expressões ligadas a posições e árvore de acesso.
 
 use crate::ast::Exclude;
-use crate::catalog::Relation;
+use crate::catalog::{RelKind, Relation};
 use crate::charset::Coll;
 use crate::funcs::FuncDef;
 use crate::value::*;
@@ -458,8 +458,9 @@ impl Plan {
         fn go(p: &Plan) -> Option<String> {
             Some(match p {
                 Plan::Dual | Plan::Empty => return None,
-                Plan::Scan { access, alias, .. } => match access {
+                Plan::Scan { rel, access, alias, .. } => match access {
                     Access::Full => format!("{alias} NATURAL"),
+                    Access::DbKey(_) if rel.kind == RelKind::External => format!("{alias} NATURAL"),
                     Access::DbKey(_) => format!("{alias} INDEX ()"),
                     Access::Index { name, order: Some(_), eq, last: Last::None, .. } if eq.is_empty() => format!("{alias} ORDER {name}"),
                     Access::Index { name, .. } => format!("{alias} INDEX ({name})"),

@@ -14,6 +14,7 @@ Uso: rsqld [opções]
   --port PORTA          porta TCP (padrão 3050)
   --data DIRETÓRIO      diretório dos bancos com caminho relativo e dos usuários (padrão ./data)
   --restrict            só permite bancos dentro do diretório de dados
+  --external-dir DIR    permite tabelas externas com arquivos nesse diretório (pode ser repetida)
   --require-crypt       recusa clientes sem cifra na conexão
   --cache MB            memória para dados lidos do disco (padrão 512)
   --tx-memory MB        limite das mudanças ainda não confirmadas, que ficam em memória
@@ -35,6 +36,7 @@ fn fail(m: impl std::fmt::Display) -> ! {
 fn main() {
     let (mut listen, mut port, mut data) = ("127.0.0.1".to_string(), 3050u16, PathBuf::from("data"));
     let (mut restrict, mut crypt, mut sync, mut set, mut trace) = (false, false, true, false, false);
+    let mut external: Vec<PathBuf> = vec![];
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| fail(format!("falta o valor de {a}")));
@@ -43,6 +45,7 @@ fn main() {
             "--port" | "-p" => port = val().parse().unwrap_or_else(|_| fail("porta inválida")),
             "--data" => data = val().into(),
             "--restrict" => restrict = true,
+            "--external-dir" => external.push(PathBuf::from(val())),
             "--require-crypt" => crypt = true,
             "--cache" => {
                 let mb: usize = val().parse().unwrap_or_else(|_| fail("valor inválido para --cache"));
@@ -69,6 +72,13 @@ fn main() {
     if let Err(e) = std::fs::create_dir_all(&data) {
         fail(format!("{}: {e}", data.display()));
     }
+    for d in &mut external {
+        *d = d.canonicalize().unwrap_or_else(|e| fail(format!("--external-dir {}: {e}", d.display())));
+        // Quem pode criar tabelas leria e alteraria os bancos e o arquivo de usuários.
+        if data.canonicalize().is_ok_and(|p| p.starts_with(&*d) || d.starts_with(p)) {
+            fail("--external-dir não pode conter o diretório de dados nem estar dentro dele");
+        }
+    }
     let sec = Security::open(&data.join("security.json")).unwrap_or_else(|e| fail(format!("security.json: {e}")));
     let given = std::env::var("RSQL_PASSWORD").ok().filter(|p| !p.is_empty());
     if set || sec.get("SYSDBA").is_none() {
@@ -90,6 +100,6 @@ fn main() {
     }
     let l = TcpListener::bind((listen.as_str(), port)).unwrap_or_else(|e| fail(format!("{listen}:{port}: {e}")));
     eprintln!("rsqld {} em {listen}:{port}, dados em {}", env!("CARGO_PKG_VERSION"), data.display());
-    let srv = Server::new(Config { data_dir: data, restrict, sync, require_crypt: crypt, trace }, sec);
+    let srv = Server::new(Config { data_dir: data, restrict, external, sync, require_crypt: crypt, trace }, sec);
     srv.serve(l);
 }
