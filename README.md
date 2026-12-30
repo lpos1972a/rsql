@@ -63,9 +63,10 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 - **Arrays muito grandes.** Um valor aceita até 16 milhões de elementos, e ler `coluna[i]` carrega o array inteiro na memória.
 - **UDR e UDF, filtros de blob.**
 - **Replicação, shadows, cifra do banco em disco, `nbackup` incremental, trace por serviço.**
-- **`CAST ... FORMAT`.**
 - **Autenticação `Legacy_Auth`.**
 - **Requisições BLR em geral.** Só as de leitura usadas pelo isql; por isso o `gbak` não funciona. O serviço de backup do próprio RSQL sim.
+
+`CAST ... FORMAT`, `ANY_VALUE` e `CREATE OR ALTER TABLE` não existem no Firebird 5 e são recusados aqui também.
 
 Diferenças de comportamento conhecidas:
 
@@ -122,7 +123,7 @@ Resultados desta versão:
 
 | Verificação | Resultado |
 |---|---|
-| Saída do isql contra o Firebird 5.0.4 (5.700 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
+| Saída do isql contra o Firebird 5.0.4 (5.900 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
 | Chaves, dados cifrados e assinaturas trocados com o Firebird 5.0.4 | 2.010 comparações, nenhuma diferença |
 | Testes do driver Python `firebirdsql` 1.5.2 | todos passam (2 são pulados pelo próprio driver) |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |

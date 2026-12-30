@@ -462,10 +462,11 @@ impl Parser<'_> {
                 self.pos += 2;
                 return self.mapping(mode, true);
             }
-            self.expect("GLOBAL TEMPORARY")?;
+            self.pos += 1;
+            self.expect(if mode == Mode::CreateOrAlter { "MAPPING" } else { "TEMPORARY" })?;
             gtt = GttKind::DeleteRows;
         }
-        if self.eat("TABLE") {
+        if mode != Mode::CreateOrAlter && self.eat("TABLE") {
             return self.create_table(mode, gtt);
         }
         if mode == Mode::Create && (self.eat("DATABASE") || self.eat("SCHEMA")) {

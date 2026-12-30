@@ -51,7 +51,7 @@ pub enum Ex {
     Quant(BinOp, bool, Box<Ex>, Box<Query>),
     Sub(Box<Query>),
     Case(Option<Box<Ex>>, Vec<(Ex, Ex)>, Option<Box<Ex>>),
-    Cast(Box<Ex>, TypeRef, Option<String>),
+    Cast(Box<Ex>, TypeRef),
     Call(Option<String>, String, Vec<Ex>),
     Agg(Box<Agg>),
     Collate(Box<Ex>, String),

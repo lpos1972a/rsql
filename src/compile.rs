@@ -188,7 +188,7 @@ fn same_shape(a: &Ex, b: &Ex) -> bool {
                 && match (a, b) {
                     (Ex::Bin(p, ..), Ex::Bin(q, ..)) => p == q,
                     (Ex::Call(p, n, _), Ex::Call(q, m, _)) => p == q && n == m,
-                    (Ex::Cast(_, p, _), Ex::Cast(_, q, _)) => p == q,
+                    (Ex::Cast(_, p), Ex::Cast(_, q)) => p == q,
                     _ if x.is_empty() => a == b,
                     _ => true,
                 }
@@ -734,10 +734,7 @@ impl<'a> Compiler<'a> {
                 let els = v.pop().unwrap_or(Expr::Const(Value::Null));
                 (Expr::Case(conds.into_iter().zip(v).collect(), Box::new(els)), t)
             }
-            Ex::Cast(a, t, fmt) => {
-                if fmt.is_some() {
-                    return unsupported("CAST ... FORMAT");
-                }
+            Ex::Cast(a, t) => {
                 let (to, dom, _) = self.type_desc(t)?;
                 let x = self.ex(a, Some(&to))?;
                 let nullable = x.1.nullable;
@@ -1085,7 +1082,7 @@ impl<'a> Compiler<'a> {
 
     fn builtin(&mut self, f: &'static funcs::FuncDef, args: &[Ex], hint: Option<&Desc>) -> Res<Typed> {
         if args.len() < f.min || args.len() > f.max {
-            return Err(dsql(-804).gds("funmismat").s(f.name));
+            return Err(gds("funmismat").s(f.name));
         }
         let crypt = matches!(f.name, "ENCRYPT" | "DECRYPT") || f.name.starts_with("RSA_");
         let mut v = vec![];
@@ -1297,7 +1294,7 @@ impl<'a> Compiler<'a> {
                     _ => d(Ty::Double),
                 }
             }
-            "MIN" | "MAX" | "LAG" | "LEAD" | "FIRST_VALUE" | "LAST_VALUE" | "NTH_VALUE" | "ANY_VALUE" => a0,
+            "MIN" | "MAX" | "LAG" | "LEAD" | "FIRST_VALUE" | "LAST_VALUE" | "NTH_VALUE" => a0,
             "LIST" => Desc { cs: if a0.is_text() || a0.is_blob() { a0.cs } else { charset::ASCII }, ..d(if a0.ty == Ty::Blob(0) { Ty::Blob(0) } else { Ty::Blob(1) }) },
             _ => {
                 num()?;

@@ -1,0 +1,189 @@
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 46
+-format
+At line 2 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 34
+-format
+At line 3 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 17
+-not
+At line 4 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+Dynamic SQL Error
+-SQL error code = -804
+-Function unknown
+-ANY_VALUE
+After line 4 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 17
+-table
+At line 6 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function GEN_UUID could not be matched
+After line 6 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function ABS could not be matched
+After line 7 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function ABS could not be matched
+After line 8 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function PI could not be matched
+After line 9 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function GEN_UUID could not be matched
+After line 10 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 13
+-,
+At line 12 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 12
+-)
+At line 13 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function LEFT could not be matched
+After line 13 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function RAND could not be matched
+After line 14 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 39000
+function LPAD could not be matched
+After line 15 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 14
+-)
+At line 17 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 15
+-,
+At line 18 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 17
+-table
+At line 19 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 24
+-temporary
+At line 20 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 19
+-)
+At line 22 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 21
+-,
+At line 23 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 18
+-distinct
+At line 24 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 13
+-all
+At line 25 in file /tmp/only5.sql
+
+             LIST              LIST              LIST 
+================= ================= ================= 
+ BLOB  BLOB  BLOB 
+==============================================================================
+LIST:  
+1
+==============================================================================
+==============================================================================
+LIST:  
+1
+==============================================================================
+==============================================================================
+LIST:  
+1
+==============================================================================
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 18
+-,
+At line 27 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 19
+-1
+At line 28 in file /tmp/only5.sql
+
+                 RANK                 NTILE          LAG         LEAD    NTH_VALUE 
+===================== ===================== ============ ============ ============ 
+                    1                     1       <null>            1            1 
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 14
+-)
+At line 30 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 20
+-distinct
+At line 31 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 17
+-,
+At line 32 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 19
+-)
+At line 33 in file /tmp/only5.sql
+
+                COUNT                   SUM                 COUNT 
+===================== ===================== ===================== 
+                    1                     1                     1 
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 12
+-*
+At line 35 in file /tmp/only5.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 23
+-*
+At line 36 in file /tmp/only5.sql

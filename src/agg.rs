@@ -70,11 +70,6 @@ impl Acc {
                     self.v = v[0].clone();
                 }
             }
-            "ANY_VALUE" => {
-                if first {
-                    self.v = v[0].clone();
-                }
-            }
             "LIST" => {
                 let s = Sess { cs: d.desc.cs, ..Sess::default() };
                 if !first {
@@ -119,7 +114,7 @@ impl Acc {
                 v if d.desc.is_dec() => Value::Dec(v.to_dec()?.div(Dec::from_int(self.n as i128, 0), 34).unwrap_or(Dec::NaN)),
                 v => Value::Double(v.to_f64()? / n),
             },
-            "MIN" | "MAX" | "ANY_VALUE" => self.v.clone(),
+            "MIN" | "MAX" => self.v.clone(),
             "LIST" => Value::Blob(Blob::make(if d.desc.ty == Ty::Blob(1) { 1 } else { 0 }, d.desc.cs, self.text.clone())),
             name => {
                 let [sx, sy, sxx, syy, sxy] = self.s;

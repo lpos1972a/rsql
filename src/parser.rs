@@ -42,7 +42,7 @@ pub fn parse_query(src: &str) -> Res<Query> {
 const AGGS: &[&str] = &[
     "COUNT", "SUM", "AVG", "MIN", "MAX", "LIST", "STDDEV_POP", "STDDEV_SAMP", "VAR_POP", "VAR_SAMP", "COVAR_POP",
     "COVAR_SAMP", "CORR", "REGR_AVGX", "REGR_AVGY", "REGR_COUNT", "REGR_INTERCEPT", "REGR_R2", "REGR_SLOPE",
-    "REGR_SXX", "REGR_SXY", "REGR_SYY", "ANY_VALUE",
+    "REGR_SXX", "REGR_SXY", "REGR_SYY",
 ];
 const WINS: &[&str] = &[
     "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD", "FIRST_VALUE",
@@ -570,8 +570,7 @@ impl<'a> Parser<'a> {
                 self.expect("AS")?;
                 // As dimensões são aceitas em CAST, mas não mudam o tipo.
                 let t = TypeRef { dims: vec![], ..self.type_dims(true)? };
-                let f = if self.eat("FORMAT") { Some(self.string()?) } else { None };
-                Ex::Cast(Box::new(e), t, f)
+                Ex::Cast(Box::new(e), t)
             }
             "EXTRACT" => {
                 let Tok::Id(p, _) = self.tok().clone() else { return Err(self.unexpected()) };
@@ -747,13 +746,25 @@ impl<'a> Parser<'a> {
                 self.pos -= 1;
                 return Err(self.unexpected());
             }
-        } else if !self.is(")") {
-            if self.eat("DISTINCT") {
-                a.distinct = true;
-            } else {
-                self.eat("ALL");
+        } else {
+            // A gramática fixa o número de argumentos.
+            let (min, max) = match a.name.as_str() {
+                "ROW_NUMBER" | "RANK" | "DENSE_RANK" | "PERCENT_RANK" | "CUME_DIST" => (0, 0),
+                "LIST" => (1, 2),
+                "LAG" | "LEAD" => (1, 3),
+                "NTH_VALUE" | "COVAR_POP" | "COVAR_SAMP" | "CORR" => (2, 2),
+                n if n.starts_with("REGR_") => (2, 2),
+                _ => (1, 1),
+            };
+            if (max == 1 || a.name == "LIST") && AGGS.contains(&a.name.as_str()) && !self.eat("ALL") {
+                a.distinct = self.eat("DISTINCT");
             }
-            a.args = self.exprs()?;
+            while a.args.len() < max && (a.args.len() < min || self.is(",")) {
+                if !a.args.is_empty() {
+                    self.expect(",")?;
+                }
+                a.args.push(self.expr()?);
+            }
         }
         self.expect(")")?;
         if self.is("FROM") && (self.is_at(1, "FIRST") || self.is_at(1, "LAST")) {
