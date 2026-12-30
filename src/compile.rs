@@ -980,7 +980,7 @@ impl<'a> Compiler<'a> {
         let coll = texts.iter().find(|t| t.cs == cs).map(|t| t.coll).unwrap_or_default();
         let part = |t: &Desc| Desc::text(t.text_len(), cs);
         let (tx, ty) = (part(&x.1), part(&y.1));
-        let n = (x.1.text_len() + y.1.text_len()).min(32765 / charset::bpc(cs));
+        let n = (x.1.text_len() + y.1.text_len()).min(65533 / charset::bpc(cs));
         let t = Desc { nullable, coll, ..Desc::text(n, cs) };
         Ok((Expr::Concat(Box::new(self.conv(x, &tx)), Box::new(self.conv(y, &ty)), t), t))
     }
@@ -1087,16 +1087,22 @@ impl<'a> Compiler<'a> {
         if args.len() < f.min || args.len() > f.max {
             return Err(dsql(-804).gds("funmismat").s(f.name));
         }
+        let crypt = matches!(f.name, "ENCRYPT" | "DECRYPT") || f.name.starts_with("RSA_");
         let mut v = vec![];
         for (i, a) in args.iter().enumerate() {
             let textual = matches!(f.hint, Ty::Varying(_)) || i == 0 && matches!(f.name, "SUBSTRING" | "LEFT" | "RIGHT" | "LPAD" | "RPAD") || i == 2 && matches!(f.name, "LPAD" | "RPAD");
-            let h = if textual {
+            let h = if crypt && textual {
+                Desc::text(64, charset::OCTETS).not_null()
+            } else if textual {
                 hint.filter(|h| h.is_text()).copied().unwrap_or(Desc::text(255, self.att.cs.get()))
             } else {
                 d(f.hint)
             };
             let x = self.ex(a, Some(&h))?;
             v.push(self.no_array(x));
+        }
+        if matches!(f.name, "BASE64_ENCODE" | "BASE64_DECODE" | "HEX_ENCODE" | "HEX_DECODE") && !(v[0].1.is_text() || v[0].1.is_blob()) {
+            return Err(gds("tom_strblob"));
         }
         // Funções de texto com argumentos em charsets diferentes trabalham no do primeiro.
         if matches!(f.name, "POSITION" | "REPLACE" | "OVERLAY" | "LPAD" | "RPAD" | "TRIM") {
@@ -1123,7 +1129,7 @@ impl<'a> Compiler<'a> {
         // Argumento `?` sem tipo ou NULL literal: assume o tipo sugerido.
         for t in &mut descs {
             if t.ty == Ty::Null {
-                *t = d(f.hint);
+                *t = if crypt { Desc::text(1, charset::OCTETS) } else { d(f.hint) };
             }
         }
         let mut t = (f.ty)(&descs);

@@ -1,5 +1,6 @@
 //! RSQL: servidor SQL compatível com o Firebird 5.
 
+pub mod crypto;
 pub mod agg;
 pub mod array;
 pub mod ast;

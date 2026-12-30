@@ -691,6 +691,39 @@ impl<'a> Parser<'a> {
                 }
                 Self::call(w, v)
             }
+            "ENCRYPT" | "DECRYPT" => {
+                // Argumentos fixos: dado, algoritmo, modo, chave, vetor, ordem do contador, contador.
+                let d = self.expr()?;
+                self.expect("USING")?;
+                let alg = self.ident()?.to_uppercase();
+                let mode = if self.eat("MODE") { self.ident()?.to_string() } else { String::new() };
+                self.expect("KEY")?;
+                let key = self.expr()?;
+                let iv = if self.eat("IV") { self.expr()? } else { Ex::Null };
+                let order = ["CTR_BIG_ENDIAN", "CTR_LITTLE_ENDIAN"].into_iter().find(|x| self.eat(x)).unwrap_or("");
+                let ctr = if self.eat("CTR_LENGTH") || self.eat("COUNTER") { self.expr()? } else { Ex::Null };
+                Self::call(w, vec![d, Self::lit(&alg), Self::lit(&mode), key, iv, Self::lit(order), ctr])
+            }
+            "RSA_ENCRYPT" | "RSA_DECRYPT" | "RSA_SIGN_HASH" | "RSA_VERIFY_HASH" => {
+                // Argumentos fixos: dado, chave, rótulo ou sal, resumo, preenchimento e assinatura.
+                let mut v = vec![self.expr()?];
+                let sig = if w == "RSA_VERIFY_HASH" {
+                    self.expect("SIGNATURE")?;
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                self.expect("KEY")?;
+                v.push(self.expr()?);
+                let label = if !w.ends_with("HASH") && self.eat("LPARAM") { Some(self.expr()?) } else { None };
+                let hash = if self.eat("HASH") { self.ident()?.to_uppercase() } else { "SHA256".into() };
+                let salt = if w.ends_with("HASH") && self.eat("SALT_LENGTH") { Some(self.expr()?) } else { None };
+                v.push(label.or(salt).unwrap_or(Ex::Null));
+                v.push(Self::lit(&hash));
+                v.push(Self::lit(if self.eat("PKCS_1_5") { "PKCS_1_5" } else { "" }));
+                v.extend(sig);
+                Self::call(w, v)
+            }
             "GEN_ID" => {
                 let g = self.ident()?;
                 self.expect(",")?;

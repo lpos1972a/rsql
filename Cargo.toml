@@ -1,6 +1,6 @@
 [package]
 name = "rsql"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "RSQL: servidor SQL em Rust compatível com o Firebird 5 (dialeto 3, PSQL e protocolo de rede)"
 
@@ -30,6 +30,9 @@ getrandom = "0.3"
 base64 = "0.22"
 flate2 = "1"
 redb = "5.0.1"
+aes = "0.8"
+blowfish = "0.9"
+twofish = "0.7"
 
 [profile.release]
 debug = 1

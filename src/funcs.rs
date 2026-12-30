@@ -1,6 +1,7 @@
 //! Funções internas escalares.
 
 use crate::charset;
+use crate::crypto::{self, rsa};
 use crate::datetime as dt;
 use crate::decimal::Dec;
 use crate::error::*;
@@ -232,6 +233,180 @@ fn crypt(alg: &str, b: &[u8], f: &str) -> Res<Vec<u8>> {
         "SHA3_512" => sha3::Sha3_512::digest(b).to_vec(),
         _ => return Err(sql_err("sysf_invalid_hash_algorithm", alg).s(f)),
     })
+}
+
+/// Conteúdo de um argumento de criptografia: texto e blob como estão, e os demais tipos na
+/// representação binária do servidor, como faz o Firebird.
+fn native(c: &Cx, k: usize, v: &Value) -> Vec<u8> {
+    match v {
+        Value::Str(_) | Value::Bytes(_) | Value::Blob(_) => raw(c, k, v),
+        v => crate::extfile::native(&c.args[k], v),
+    }
+}
+/// Tipo com a mesma possibilidade de nulo de `a`.
+fn nullable_as(t: Desc, a: &Desc) -> Desc {
+    Desc { nullable: a.nullable, ..t }
+}
+fn t_crypt(a: &[Desc]) -> Desc {
+    let n = match a[0].ty {
+        _ if a[0].is_text() => a[0].byte_len(),
+        Ty::Int128 => 47 + (a[0].scale != 0) as u32,
+        Ty::Timestamp => 25,
+        Ty::TimestampTz => 58,
+        _ => a[0].text_len(),
+    };
+    nullable_as(if a[0].is_blob() { Desc::new(Ty::Blob(0)) } else { t_octets(n.min(32765)) }, &a[0])
+}
+fn t_rsa(a: &[Desc]) -> Desc {
+    nullable_as(t_octets(256), &a[0])
+}
+/// Erro da biblioteca de criptografia, com a etapa em que ocorreu.
+fn tom(e: &str, stage: &str) -> Error {
+    gds("tom_error").s(e).gds(stage)
+}
+fn null_arg(what: &str) -> Error {
+    gds("sysf_invalid_null_empty").s(what)
+}
+fn out_of_range() -> Error {
+    gds("arith_except").gds("numeric_out_of_range")
+}
+
+/// ENCRYPT e DECRYPT. A ordem dos testes é a do Firebird, que decide qual erro aparece.
+fn cipher(c: &Cx, a: &[Value], enc: bool) -> Res<Value> {
+    let (alg, mode, order) = (txt(c, &a[1]), txt(c, &a[2]), txt(c, &a[5]));
+    let block = crypto::block_size(&alg);
+    if block.is_none() && !matches!(&*alg, "RC4" | "CHACHA20" | "SOBER128") {
+        return Err(gds("tom_algorithm").s(alg));
+    }
+    let m = match (block, &*mode) {
+        (Some(_), "") => return Err(gds("tom_mode_miss")),
+        (Some(_), x) => Some(crypto::Mode::parse(x).ok_or_else(|| gds("tom_mode_bad"))?),
+        (None, "") => None,
+        (None, _) => return Err(gds("tom_no_mode")),
+    };
+    let bytes = |k: usize| if a[k].is_null() { vec![] } else { native(c, k, &a[k]) };
+    let (key, iv) = (bytes(3), bytes(4));
+    if key.is_empty() {
+        return Err(null_arg("crypt key"));
+    }
+    let uses_iv = alg != "RC4" && m != Some(crypto::Mode::Ecb);
+    if uses_iv && iv.is_empty() {
+        return Err(gds("tom_iv_miss"));
+    }
+    if !uses_iv && !iv.is_empty() {
+        return Err(gds("tom_no_iv"));
+    }
+    if !order.is_empty() && m != Some(crypto::Mode::Ctr) {
+        return Err(gds("tom_no_ctrtype").s(if m.is_some() { mode } else { alg }));
+    }
+    let mut ctr = 0;
+    if !a[6].is_null() {
+        ctr = i(&a[6])?;
+        if m == Some(crypto::Mode::Ctr) {
+            // O limite é o tamanho da chave, não o do bloco, como no Firebird.
+            if ctr < 0 || ctr as u64 > key.len() as u64 {
+                return Err(gds("tom_ctr_big").s(ctr.to_string()).s(key.len().to_string()));
+            }
+        } else if m.is_some() {
+            return Err(gds("tom_no_ctr").s("mode").s(mode));
+        } else if alg != "CHACHA20" {
+            return Err(gds("tom_no_ctr").s("cipher").s(alg));
+        }
+    }
+    if a[0].is_null() {
+        return Ok(Value::Null);
+    }
+    let data = native(c, 0, &a[0]);
+    let done = |b: Vec<u8>| cast(&Value::Bytes(b.into()), c.desc, &c.sess);
+    let bad_len = |min: &str| gds("tom_key_length").s(key.len().to_string()).s(min);
+    let iv_len = iv.len().to_string();
+    match (&*alg, block, m) {
+        (_, Some(n), Some(m)) => {
+            if uses_iv && iv.len() != n {
+                return Err(gds("tom_iv_length").s(iv_len).s(n.to_string()));
+            }
+            let ctr = crypto::Counter { little: order == "CTR_LITTLE_ENDIAN", len: ctr as usize };
+            let x = crypto::Cipher::new(&alg, m, &key, &iv, ctr).map_err(|e| tom(e, "tom_init_mode").s(&*mode))?;
+            done(if enc { x.encrypt(data).map_err(|e| tom(e, "tom_crypt_mode").s(&*mode)) } else { x.decrypt(data).map_err(|e| tom(e, "tom_decrypt_mode").s(&*mode)) }?)
+        }
+        ("RC4", ..) => {
+            if key.len() < 5 {
+                return Err(bad_len("4"));
+            }
+            done(crypto::rc4(&key, data))
+        }
+        ("CHACHA20", ..) => {
+            if !matches!(key.len(), 16 | 32) {
+                return Err(gds("tom_chacha_key").s(key.len().to_string()));
+            }
+            if !matches!(iv.len(), 8 | 12) {
+                return Err(gds("tom_setup_chacha").s(iv_len));
+            }
+            let stage = if enc { "tom_crypt_cip" } else { "tom_decrypt_cip" };
+            done(crypto::chacha20(&key, &iv, ctr as u64, data).map_err(|e| tom(e, stage).s("CHACHA#20"))?)
+        }
+        _ => {
+            if key.len() < 4 {
+                return Err(bad_len("3"));
+            }
+            let stage = |e| if e == crypto::SoberErr::Key { "tom_init_cip" } else { "tom_setup_cip" };
+            done(crypto::sober128(&key, &iv, data).map_err(|e| tom(crypto::err::KEY, stage(e)).s("SOBER-128"))?)
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Rsa {
+    Encrypt,
+    Decrypt,
+    Sign,
+    Verify,
+}
+fn rsa_key(c: &Cx, k: usize, v: &Value, what: &str) -> Res<rsa::Key> {
+    let b = if v.is_null() { vec![] } else { native(c, k, v) };
+    if b.is_empty() {
+        return Err(null_arg(what));
+    }
+    rsa::Key::import(&b).map_err(|e| tom(e, "tom_rsa_import"))
+}
+fn rsa_op(c: &Cx, a: &[Value], op: Rsa) -> Res<Value> {
+    let h = txt(c, &a[3]);
+    let h = rsa::Hash::parse(&h).ok_or_else(|| gds("tom_hash_bad").s(h))?;
+    let pad = if txt(c, &a[4]).is_empty() { rsa::Padding::V2 } else { rsa::Padding::V15 };
+    let bytes = |k: usize| if a[k].is_null() { vec![] } else { native(c, k, &a[k]) };
+    let data = bytes(0);
+    if data.is_empty() {
+        return Ok(Value::Null);
+    }
+    let sig = if op == Rsa::Verify { bytes(5) } else { vec![] };
+    if op == Rsa::Verify && sig.is_empty() {
+        return Ok(Value::Bool(false));
+    }
+    let key = rsa_key(c, 1, &a[1], match op {
+        Rsa::Sign => "private key",
+        Rsa::Verify => "public key",
+        _ => "crypt key",
+    })?;
+    let label = if matches!(op, Rsa::Encrypt | Rsa::Decrypt) { bytes(2) } else { vec![] };
+    let bytes = |b: Vec<u8>| Ok(Value::Bytes(b.into()));
+    if matches!(op, Rsa::Encrypt | Rsa::Decrypt) {
+        return bytes(if op == Rsa::Encrypt {
+            key.encrypt(&data, &label, h, pad).map_err(|e| tom(e, "tom_crypt_cip").s("RSA"))?
+        } else {
+            key.decrypt(&data, &label, h, pad).map_err(|e| tom(e, "tom_decrypt_cip").s("RSA"))?
+        });
+    }
+    let mut salt = 8;
+    if !a[2].is_null() {
+        salt = i(&a[2])?;
+        if salt < 0 || salt > key.size() as i64 - h.size() as i64 - 2 {
+            return Err(out_of_range());
+        }
+    }
+    if op == Rsa::Sign {
+        return bytes(key.sign(&data, h, salt as usize, pad).map_err(|e| tom(e, "tom_rsa_sign"))?);
+    }
+    Ok(Value::Bool(key.verify(&data, &sig, h, salt as usize, pad)))
 }
 
 fn raw(c: &Cx, k: usize, v: &Value) -> Vec<u8> {
@@ -579,6 +754,7 @@ fn table() -> &'static [FuncDef] {
     T.get_or_init(|| {
         const D: Ty = Ty::Double;
         const V: Ty = Ty::Varying(255);
+        const B: Ty = Ty::Varying(64);
         const L: Ty = Ty::Long;
         vec![
             // ---- matemáticas ----
@@ -800,6 +976,23 @@ fn table() -> &'static [FuncDef] {
                 }
             }),
             def!("CRYPT_HASH", 2, 2, V, |_| t_octets(64), |c, a| Ok(Value::Bytes(crypt(&txt(c, &a[1]), &raw(c, 0, &a[0]), "CRYPT_HASH")?.into()))),
+            FuncDef { strict: false, ..def!("ENCRYPT", 7, 7, B, t_crypt, |c, a| cipher(c, a, true)) },
+            FuncDef { strict: false, ..def!("DECRYPT", 7, 7, B, t_crypt, |c, a| cipher(c, a, false)) },
+            FuncDef { det: false, strict: false, ..def!("RSA_PRIVATE", 1, 1, Ty::Long, |a| nullable_as(t_octets(16384), &a[0]), |_, a| {
+                if a[0].is_null() { return Ok(Value::Null); }
+                let n = i(&a[0])?;
+                if !(1..=1024).contains(&n) { return Err(out_of_range()); }
+                let k = rsa::Key::generate(n as usize).map_err(|e| tom(e, "tom_rsa_make"))?;
+                Ok(k.export_private().map_or(Value::Null, |b| Value::Bytes(b.into())))
+            }) },
+            FuncDef { strict: false, ..def!("RSA_PUBLIC", 1, 1, B, |a| nullable_as(t_octets(8192), &a[0]), |c, a| {
+                if a[0].is_null() { return Ok(Value::Null); }
+                Ok(Value::Bytes(rsa_key(c, 0, &a[0], "private key")?.export_public().into()))
+            }) },
+            FuncDef { det: false, strict: false, ..def!("RSA_ENCRYPT", 5, 5, B, t_rsa, |c, a| rsa_op(c, a, Rsa::Encrypt)) },
+            FuncDef { strict: false, ..def!("RSA_DECRYPT", 5, 5, B, t_rsa, |c, a| rsa_op(c, a, Rsa::Decrypt)) },
+            FuncDef { det: false, strict: false, ..def!("RSA_SIGN_HASH", 5, 5, B, t_rsa, |c, a| rsa_op(c, a, Rsa::Sign)) },
+            FuncDef { strict: false, ..def!("RSA_VERIFY_HASH", 6, 6, B, |_| Desc::new(Ty::Bool).not_null(), |c, a| rsa_op(c, a, Rsa::Verify)) },
             def!("BASE64_ENCODE", 1, 1, V, |a| t_ascii_out(&a[0], a[0].byte_len().div_ceil(3) * 4), |c, a| {
                 use base64::Engine;
                 out(c, base64::engine::general_purpose::STANDARD.encode(raw(c, 0, &a[0])))

@@ -1,0 +1,1643 @@
+
+R                               72727E881EDCFD0100A718687909B565
+
+
+
+R                               5F72AAF7ACFBEDDE6274DDA512510EE2
+
+
+
+R                               B5534FC3712B4177D31F6A7F92
+
+
+
+R                               B5534FC3712B4177D31F6A7F92
+
+
+
+R                               B5534FC3712B4177D31F6A7F92909902B4A32C16C2
+
+
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 12, need 16
+After line 12 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 8, need 16
+After line 13 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 8, need 16
+After line 14 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 8, need 16
+After line 15 in file /tmp/crypt.sql
+
+R                               B5534FC3712B4177D31F6A7F92909902B4A32C16C2
+
+
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 117
+-ctr_big_endian
+At line 18 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Too big counter value 20, maximum 16 can be used
+After line 18 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 19 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 20 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 3, need 16
+After line 21 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Encrypting in ECB mode
+After line 22 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Encrypting in CBC mode
+After line 23 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Initialization vector (IV) makes no sense for chosen cipher and/or mode
+After line 24 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify mode parameter for symmetric cipher
+After line 25 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 26 in file /tmp/crypt.sql
+
+R                               DA6C0E29C6927225E61F590DB4EA78F7
+
+
+
+R                               F83C9A60DC0CDB98219F79D6D5DB1635
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 29 in file /tmp/crypt.sql
+
+R                               E99F8179AFEB42BA4183E31F36BD07DF
+
+
+
+R                               3B77046AFC05DC992EC7B0B2220B98BF
+
+
+
+R                               5D29AAF91A8E90F8A226920CD6BE9856
+
+
+
+R                               2EBD75E0E28A191E26CA1BFDC4C4F9C1
+
+
+
+R                               EBFE0A5FA0063A874FAD6DDBB44B13FD
+
+
+
+R                               E40C8C9861A7145C37C3EE4476891EA1
+
+
+
+R                               44802EEFAED5A6F0409D9341EC53E267
+
+
+
+R                               2E5736783D881F5DB1BE3854CCC8830F
+
+
+
+Statement failed, SQLSTATE = 22023
+Unknown crypt algorithm DES in USING clause
+After line 38 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown crypt algorithm 3DES in USING clause
+After line 39 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown crypt algorithm CAST5 in USING clause
+After line 40 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown crypt algorithm RC2 in USING clause
+After line 41 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown crypt algorithm CAMELLIA in USING clause
+After line 42 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown crypt algorithm NAOTEM in USING clause
+After line 43 in file /tmp/crypt.sql
+
+R                               9543C40D05D6A67379A747577AD05E0C
+
+
+
+R                               1F6F6A6D2FEEB7B3BA3A5A4CD0BF55BB
+
+
+
+R                               F7C2C762DA002B7EB7CE4DF411DBAFA4
+
+
+
+R                               885BBE41B56EF0FC9F55D564DB2A2B79
+
+
+
+R                               93A72020A8C5CE32A7CBD0346B641276
+
+
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 49 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 2, need  8 or 12
+After line 50 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 4, need 16 or 32
+After line 51 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Mode parameter makes no sense for chosen cipher
+After line 52 in file /tmp/crypt.sql
+
+R                               B459726AC97B96AF31CF3BFCA3F73623
+
+
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 2, need >4
+After line 54 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Initialization vector (IV) makes no sense for chosen cipher and/or mode
+After line 55 in file /tmp/crypt.sql
+
+R                               F87DE07563C603062747E0261F2BDEBC
+
+
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 57 in file /tmp/crypt.sql
+
+R                               E80908F51E993288587475FCC6F5A64F0F5BF7B58E
+
+
+
+R                               <null>
+
+
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 60 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 61 in file /tmp/crypt.sql
+
+R                               
+
+
+
+R                               
+
+
+
+Statement failed, SQLSTATE = 22023
+Unknown symmetric crypt mode specified
+After line 64 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter length/value parameter is not used with mode ECB
+After line 65 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter length/value parameter is not used with mode ECB
+After line 66 in file /tmp/crypt.sql
+
+R                               FA3CB4CB
+
+
+
+R                               C31D96F85F
+
+
+
+R                               61C3A761C3AD
+
+
+
+R                               açaí
+
+
+
+R                               A26ED7
+
+
+
+R                               A26ED7
+
+
+
+OCTET_LENGTH                    128
+
+
+
+R                               abc
+
+
+
+R                               abc
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Decrypting using cipher RSA
+After line 77 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Decrypting using cipher RSA
+After line 78 in file /tmp/crypt.sql
+
+R                               abc
+
+
+
+R                               abc
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Decrypting using cipher RSA
+After line 81 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Decrypting using cipher RSA
+After line 82 in file /tmp/crypt.sql
+
+                                <true>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 84 in file /tmp/crypt.sql
+
+R                               <true>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Encrypting using cipher RSA
+After line 86 in file /tmp/crypt.sql
+
+R                               <true>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Encrypting using cipher RSA
+After line 88 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Encrypting using cipher RSA
+After line 89 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+R                               128
+
+
+
+R                               <true>
+
+
+
+R                               <false>
+
+
+
+R                               <true>
+
+
+
+R                               <false>
+
+
+
+R                               <true>
+
+
+
+R                               <true>
+
+
+
+R                               <true>
+
+
+
+R                               <false>
+
+
+
+R                               <true>
+
+
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: A private PK key is required.
+-RSA-signing data
+After line 102 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 103 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 104 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 105 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 106 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 107 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 108 in file /tmp/crypt.sql
+
+R                               <null>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 110 in file /tmp/crypt.sql
+
+R                               <null>
+
+
+
+R                               <null>
+
+
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 113 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+R                               <true>
+
+
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDB3BAB25EA7B7490C5252DFFF4F02F05E531807C082A56D4D9
+
+
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDB3BAB25EA7B7490C5252DFFF4F02F05E531807C082A56D4D9
+
+
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDB3BAB25EA7B7490C5252DFFF4F02F05E527CF762E3C5F08F7
+
+
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDBCCB638B58D669ADA1FF94D1CE23C4DF414D2B8B7786731BA
+
+
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDBCCB638B58D669ADA1FF94D1CE23C4DF414D2B8B7786731BA
+
+
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDB5E2309D52D342466CA2497EB659D1648B4B0B04FD590B625
+
+
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDB3BAB25EA7B7490C5252DFFF4F02F05E531807C082A56D4D9
+
+
+
+Statement failed, SQLSTATE = 22023
+Too big counter value -1, maximum 16 can be used
+After line 123 in file /tmp/crypt.sql
+
+R                               01D24F4C0BA1EC0143DF678F7F590CDB3BAB25EA7B7490C5252DFFF4F02F05E531807C082A56D4D9
+
+
+
+R                               01D34D4F0FA4EA064BD636DD2C0D598D
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Initializing CTR mode
+After line 126 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter length/value parameter is not used with mode CBC
+After line 127 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter endianess parameter is not used in mode ECB
+After line 128 in file /tmp/crypt.sql
+
+R                               B0FC76D4AE0F10696D7FA90C0B909056
+
+
+
+Statement failed, SQLSTATE = 22023
+Counter length/value parameter is not used with cipher RC4
+After line 130 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter length/value parameter is not used with cipher RC4
+After line 131 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter length/value parameter is not used with cipher SOBER128
+After line 132 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing cipher SOBER-128
+After line 133 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Setting initialization vector (IV) for SOBER-128
+After line 134 in file /tmp/crypt.sql
+
+R                               9F9EB8DC49CB8DD8A773F6062F5DA7E2
+
+
+
+R                               4209573D98E352F48F850F84E4817DEC
+
+
+
+R                               F87CE27667C305012F4EB1744C7F8BEA8233213AE083E1FCF2BC909E64C1134E1BB494CC1CD6AD71C56DBA31C2A7065EFEFE34E2C7E93824C586FDF39E628761891A5EBDE1AC24624F2B0CAB636EE345
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: An overflow of a value was detected/prevented.
+-Encrypting using cipher CHACHA#20
+After line 138 in file /tmp/crypt.sql
+
+R                               630DC10D256ADEB9EE08EF049A597CC3E41BB4E2608ACEC22EEED5CDDDE446D7627C767B2000C0AC4C342AB7DCBD818023F6BD254400229DC685202955AEBBA238DEB8C211E28A2C65C62C4E3E8C4ED3024FCCD003A4D6D35F68550300FE7638FBE27529B8C582F500A971D55B9B657C8393826A6708B7F9F44BFD41D459DF86F84A
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: An overflow of a value was detected/prevented.
+-Encrypting using cipher CHACHA#20
+After line 140 in file /tmp/crypt.sql
+
+R                               DA267BB9
+
+
+
+R                               38DFBAC1
+
+
+
+R                               9543C40D
+
+
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 4, need >4
+After line 144 in file /tmp/crypt.sql
+
+R                               C4E88B94
+
+
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 146 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 147 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing CBC mode
+After line 148 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing CTR mode
+After line 149 in file /tmp/crypt.sql
+
+R                               C249443A9FC9C23E5D745896874D4F48
+
+
+
+R                               BBACD024728764AFA5DA771B6F78DDFF
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 152 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 153 in file /tmp/crypt.sql
+
+R                               406A63E2E6B149C1E5557F25FE7BB676
+
+
+
+R                               140B211BC3E209825AD9F394171169A1
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 156 in file /tmp/crypt.sql
+
+R                               ECA89BE9844AE1362711F9AEA8921078
+
+
+
+R                               2F9557F221719BC4DA362988F4752EB7
+
+
+
+R                               4514F11C307E5F19920095DF4D5803C5
+
+
+
+R                               B198DD2E2DC5782899650972CC508E3F
+
+
+
+R                               CC7666CDB7851E4CBFF82586CDA72DE2
+
+
+
+R                               E8ED0A3928522CED2EF72FC2A04D66E0
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 163 in file /tmp/crypt.sql
+
+R                               48F1D023451C9FA99463BB1903D2CCA7
+
+
+
+R                               576FC8E4C1518D87C5CBC78077F8973A
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 166 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 167 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Decrypting in ECB mode
+After line 168 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Decrypting in CBC mode
+After line 169 in file /tmp/crypt.sql
+
+R                               455903F1B93493C2C1FA1690ED215BF7
+
+
+
+R                               756831C28D01A5F5F9C377F28E453E91756831C28D01A5F5F9C377F28E453E91
+
+
+
+R                               42434CBB2AE9CB36389E790A1A6DD00342434CBB2AE9CB36389E790A1A6DD0034243
+
+
+
+R                               42434CBB2AE9CB36389E790A1A6DD0035444E07689A3C2DF9028EF03439FD7BA146A
+
+
+
+R                               42434CBB2AE9CB36389E790A1A6DD003C1FCF923497FA8A60E9C2F347F6A26885B04
+
+
+
+R                               42434CBB2AE9CB36389E790A1A6DD003D6AA8225BA172327ECFB6F288D0BB30E47A5
+
+
+
+R                               42434CBB2AE9CB36389E790A1A6DD0035444E07689A3C2DF9028EF03439FD7BA146A
+
+
+
+R                               0B9B15DA4B44A0F5151DCFC4C01F35D5B8C81B547790FA817FD045C981A2A6F0
+
+
+
+R                               C54D4D6681F32E81AEF2A81AC2E995B9
+
+
+
+R                               3855641D2F9D7BEF4125D10BE7D7F299
+
+
+
+R                               B956776CA269DC94351CD183088E97E2
+
+
+
+R                               E3451875A39702E495626380F7C75951
+
+
+
+R                               56023627B5AA32029C25A5F3F47282A9
+
+
+
+R                               61E797016D2A8A9CBA0C20ADF8185A21
+
+
+
+R                               EC6753D7C97EAC6E77D8D5EE0FB8697F
+
+
+
+R                               67C9B8BDBF2370439A623F8984FB2E6A
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Encrypting in ECB mode
+After line 186 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown symmetric crypt mode specified
+After line 187 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 39
+-iv
+At line 189 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 38
+-)
+At line 190 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 19
+-)
+At line 191 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 58
+-counter
+At line 192 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown crypt algorithm NAOTEM in USING clause
+After line 192 in file /tmp/crypt.sql
+
+R                               14
+
+
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter public key is not accepted
+After line 195 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 196 in file /tmp/crypt.sql
+
+R                               <null>
+
+
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter private key is not accepted
+After line 198 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 199 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 200 in file /tmp/crypt.sql
+
+R                               <null>
+
+
+
+R                               
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 203 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 43
+-lparam
+At line 205 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 205 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 42
+-lparam
+At line 207 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 207 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 49
+-hash
+At line 209 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 209 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 210 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 211 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 42000
+Dynamic SQL Error
+-SQL error code = -104
+-Token unknown - line 1, column 28
+-key
+At line 213 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 213 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify mode parameter for symmetric cipher
+After line 214 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 215 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown symmetric crypt mode specified
+After line 216 in file /tmp/crypt.sql
+
+R                               <null>
+
+
+
+R                               <null>
+
+
+
+Statement failed, SQLSTATE = 22023
+Mode parameter makes no sense for chosen cipher
+After line 219 in file /tmp/crypt.sql
+
+R                               <null>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 221 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 1, need >4
+After line 222 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 223 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 224 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Initialization vector (IV) makes no sense for chosen cipher and/or mode
+After line 225 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Initialization vector (IV) makes no sense for chosen cipher and/or mode
+After line 226 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter endianess parameter is not used in mode ECB
+After line 227 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 228 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 229 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 230 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 231 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Too big counter value 40, maximum 1 can be used
+After line 232 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 233 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 1, need 16 or 32
+After line 234 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Should specify initialization vector (IV) for chosen cipher and/or mode
+After line 235 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Initialization vector (IV) makes no sense for chosen cipher and/or mode
+After line 236 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 237 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Mode parameter makes no sense for chosen cipher
+After line 238 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter crypt key is not accepted
+After line 239 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 1, need >3
+After line 240 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 241 in file /tmp/crypt.sql
+
+R                               30
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing ECB mode
+After line 243 in file /tmp/crypt.sql
+
+R                               <true>
+
+
+
+R                               <true>
+
+
+
+R                               <false>
+
+
+
+R                               
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: A private PK key is required.
+-Decrypting using cipher RSA
+After line 248 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Decrypting using cipher RSA
+After line 249 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Decrypting using cipher RSA
+After line 250 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Encrypting using cipher RSA
+After line 252 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Encrypting using cipher RSA
+After line 253 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm SHA3_256
+After line 254 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm SHA3_512
+After line 255 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm SHA3_224
+After line 256 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm SHA384
+After line 257 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm WHIRLPOOL
+After line 258 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm SHA3_256
+After line 259 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <true>
+
+
+
+R                               <true>
+
+
+
+R                               <true>
+
+
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-RSA-signing data
+After line 269 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <true>
+
+
+
+R                               <true>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 278 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid size for prime.
+-Making RSA key
+After line 279 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid size for prime.
+-Making RSA key
+After line 280 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid size for prime.
+-Making RSA key
+After line 281 in file /tmp/crypt.sql
+
+R                               <true>
+
+
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 283 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 284 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22018
+conversion error from string "abc"
+After line 286 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Encrypting using cipher RSA
+After line 287 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-Encrypting using cipher RSA
+After line 288 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-RSA-signing data
+After line 289 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Buffer overflow.
+-RSA-signing data
+After line 290 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Too big counter value 50, maximum 3 can be used
+After line 291 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Too big counter value 50, maximum 3 can be used
+After line 292 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Too big counter value 5, maximum 3 can be used
+After line 293 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 4, need 16
+After line 294 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing CTR mode
+After line 295 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Initializing CTR mode
+After line 296 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Initializing CTR mode
+After line 297 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Counter endianess parameter is not used in mode OFB
+After line 298 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Initializing CTR mode
+After line 299 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: An overflow of a value was detected/prevented.
+-Decrypting using cipher CHACHA#20
+After line 300 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Setting initialization vector (IV) for SOBER-128
+After line 301 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Initializing cipher SOBER-128
+After line 302 in file /tmp/crypt.sql
+
+R                               9F9EB8DC
+
+
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 3, need >3
+After line 304 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Setting initialization vector (IV) for SOBER-128
+After line 305 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid key size.
+-Setting initialization vector (IV) for SOBER-128
+After line 306 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 4, need  8 or 12
+After line 307 in file /tmp/crypt.sql
+
+R                               66B795DF
+
+
+
+Statement failed, SQLSTATE = 22018
+conversion error from string "a"
+After line 309 in file /tmp/crypt.sql
+
+R                               7BC0D57E
+
+
+
+R                               7BC0D57E
+
+
+
+R                               3065DF4F0D73B0B4
+
+
+
+R                               13101DEC7BBA9A69
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid argument provided.
+-Encrypting in CBC mode
+After line 314 in file /tmp/crypt.sql
+
+R                               abcdefgh
+
+
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 317 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 319 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 320 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 321 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter public key is not accepted
+After line 322 in file /tmp/crypt.sql
+
+R                               <true>
+
+
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 324 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 325 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 326 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 327 in file /tmp/crypt.sql
+
+R                               <true>
+
+
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 329 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 330 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 331 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 332 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Unknown hash algorithm NAOTEM
+After line 333 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 334 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 335 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Empty or NULL parameter private key is not accepted
+After line 336 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-RSA-signing data
+After line 339 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-RSA-signing data
+After line 340 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-RSA-signing data
+After line 341 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Buffer overflow.
+-RSA-signing data
+After line 342 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 343 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+Statement failed, SQLSTATE = 22003
+arithmetic exception, numeric overflow, or string truncation
+-numeric value is out of range
+After line 345 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-RSA-signing data
+After line 346 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid sized parameter.
+-RSA-signing data
+After line 347 in file /tmp/crypt.sql
+
+R                               <false>
+
+
+
+R                               <true>
+OCTET_LENGTH                    142
+
+
+
+Statement failed, SQLSTATE = 22023
+Invalid initialization vector (IV) length 1, need 16
+After line 351 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 354 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 355 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 356 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 357 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 358 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 359 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 360 in file /tmp/crypt.sql
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 361 in file /tmp/crypt.sql
+
+R BLOB 
+YWJj
+
+
+
+SI                              6837
+I                               6837BC2B
+B                               6837BC2B6815D7DC
+H                               6837BC2B6815D7DC84158101C9409A6B
+F                               51077C14
+D                               5107BC2B68152FE3
+N9                              C707BC2B
+N18                             C707BC2B6815D7DC
+N38                             C707BC2B6815D7DC84158101C9409A6B
+N4                              5E07
+D16                             4407BC2B6815E3FE
+D34                             4407BC2B6815D7DC84158101C9809D49
+
+
+
+DA                              B3E2BC2B
+TI                              73BE673E
+TS                              B3E2BC2B4AAC0CC9
+BO                              50
+C                               30659C0B48
+V                               30C415
+U                               30C415
+TZ                              51A0F7375CEAD7DC
+LIT2                            451D25957415D7DC
+LIT3                            5107BC2B68152FE3
+
+
+
+I                               827CCB0EEA8A706C4C34A16891F84E7B
+B                               827CCB0EEA8A706C4C34A16891F84E7B
+D                               100689A0EB310CBBAE1137028A88935E
+DA                              C4FD92826C71506558E00039D0D98A10
+BO                              C0D83F0B82A6B30DE8811E69E6D95C61
+CRYPT_HASH                      6008647277C4454CECD97D33C069F0CA
+
+
+
+I                               3430005
+B                               3430005
+D                               590872271110997792
+DA                              3656409890866
+BO                              366485
+HASH                            13333
+
+
+
+I                               473626059
+DA                              -1719093573
+
+
+Statement failed, SQLSTATE = 22023
+Invalid first parameter datatype - need string or blob
+After line 372 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+Invalid key length 4, need >4
+After line 373 in file /tmp/crypt.sql
+
+R                               F635233D
+
+
+
+R                               D3B19598
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <false>
+
+
+
+R                               <true>
+
+
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 381 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Decrypting using cipher RSA
+After line 382 in file /tmp/crypt.sql
+
+Statement failed, SQLSTATE = 22023
+TomCrypt library error: Invalid input packet.
+-Importing RSA key
+After line 383 in file /tmp/crypt.sql
+
+R                               
+R2                              <false>
+
+
+
+A                               São Paulo
+OK                              <null>
+
+A                               assinatura
+OK                              <true>
+
+A                               tom_error
+OK                              <true>
+
+A                               blob
+OK                              <true>
+
+
+
+C                               3065DF4F0D73B0B4
+
+
+
+E                               2562CF5F0D
+CAST                            teste
+
+
+S                               VARCHAR(20) Nullable 
+E                               Computed by: (encrypt(s using rc4 key 'abcdefgh'))
+
+ENCRYPT                         1
+RSA_PRIVATE                     2
+COUNTER                         3
+IV                              4
+MODE                            5
+
+

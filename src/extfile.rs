@@ -137,6 +137,19 @@ fn put(o: &mut [u8], d: &Desc, v: &Value) -> Res<()> {
     }
     Ok(())
 }
+/// Representação binária de um valor que não é texto nem blob.
+pub fn native(d: &Desc, v: &Value) -> Vec<u8> {
+    let mut b = vec![0; d.byte_len() as usize];
+    if put(&mut b, d, v).is_err() {
+        return v.bytes(&Sess::default());
+    }
+    // O fuso ocupa 16 bits; o arquivo externo estende o sinal, aqui o resto é zero.
+    if matches!(d.ty, Ty::TimeTz | Ty::TimestampTz) {
+        let n = b.len();
+        b[n - 2..].fill(0);
+    }
+    b
+}
 /// Lê um valor. O arquivo não guarda nulos.
 fn get(b: &[u8], d: &Desc) -> Res<Value> {
     fn a<const N: usize>(b: &[u8], at: usize) -> [u8; N] {

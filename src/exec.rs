@@ -743,7 +743,7 @@ impl Att {
                 let mut s = String::with_capacity(a.len() + b.len());
                 s.push_str(a);
                 s.push_str(b);
-                if d.text_len() >= 8000 && s.chars().count() > d.text_len() as usize {
+                if s.len() > 65535 && charset::byte_len(d.cs, &s) > 65535 {
                     return Err(gds("concat_overflow"));
                 }
                 str_val(s)
