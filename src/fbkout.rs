@@ -1,9 +1,8 @@
 //! Gravação de cópias `.fbk` que o `gbak` do Firebird 5 restaura.
 //!
-//! O arquivo leva tabelas, domínios, dados, sequências, exceções, índices, chaves, papéis e
-//! privilégios. O Firebird guarda procedures, gatilhos, visões e expressões também compilados
-//! (BLR), que o RSQL não produz. Por isso eles vão, em SQL, num script para rodar depois de
-//! restaurar: quem os compila é o próprio Firebird.
+//! O Firebird guarda procedures, gatilhos, visões e expressões também compilados, e a cópia leva
+//! os dois: o texto e o código que `fbkcode` produz. O que ele não sabe compilar, e o que depende
+//! disso, vai em SQL num script para rodar depois de restaurar.
 
 use crate::ast::*;
 use crate::catalog::*;
@@ -11,7 +10,9 @@ use crate::charset;
 use crate::datetime as dt;
 use crate::error::*;
 use crate::exec::{Att, Ctx};
+use crate::blrgen;
 use crate::extfile;
+use crate::fbkcode::{self, Code};
 use crate::fbk::rec;
 use crate::store::TxMode;
 use crate::sys;
@@ -56,6 +57,14 @@ impl Out {
     fn long(&mut self, tag: u8, s: &Option<String>) -> Res<&mut Self> {
         let Some(s) = s else { return Ok(self) };
         self.int(tag, s.len() as i64 + 1)?.raw(s.as_bytes())?.raw(&[0])
+    }
+    /// Código compilado.
+    fn blr(&mut self, tag: u8, b: Option<&Vec<u8>>) -> Res<&mut Self> {
+        let Some(b) = b else { return Ok(self) };
+        self.int(tag, b.len() as i64)?.raw(b)
+    }
+    fn src(&mut self, tag: u8, s: impl Into<String>) -> Res<&mut Self> {
+        self.long(tag, &Some(s.into()))
     }
     /// O inverso de `Input::packed`.
     fn packed(&mut self, b: &[u8]) -> Res<()> {
@@ -182,10 +191,22 @@ struct Backup<'a> {
     meta_only: bool,
     /// Número no Firebird das collations criadas no banco.
     colls: HashMap<u16, i64>,
-    /// Chaves cujas ações dependem de gatilhos compilados; elas e seus índices vão no script.
-    late: HashSet<String>,
-    implicit: usize,
+    code: Arc<Code>,
+    /// Domínios implícitos, e o de cada coluna e parâmetro.
+    implicit: Vec<Implicit>,
+    source: HashMap<(char, String, String), usize>,
+    /// Números já usados em gatilhos CHECK_n.
+    checks: BTreeSet<u32>,
     classes: usize,
+}
+
+/// Domínio que o banco cria para uma coluna ou um parâmetro.
+struct Implicit {
+    desc: Desc,
+    owner: String,
+    /// Código e texto de uma coluna calculada.
+    blr: Option<Vec<u8>>,
+    text: Option<String>,
 }
 
 impl Backup<'_> {
@@ -216,12 +237,17 @@ impl Backup<'_> {
             self.o.int(16, cat.linger as i64)?;
         }
         self.o.flag(20, false)?.flag(21, false)?.end()?;
+        self.implicits(&cat);
         self.basics(&cat)?;
         self.relations(&cat)?;
+        self.views(&cat)?;
+        self.objects(&cat)?;
+        self.routines(&cat)?;
         for r in cat.relations.values().filter(|r| matches!(r.kind, RelKind::Table | RelKind::GttDelete | RelKind::GttPreserve | RelKind::External)) {
             self.data(&cat, r)?;
         }
-        self.constraints(&cat)?;
+        let links = self.triggers(&cat)?;
+        self.constraints(&cat, links)?;
         self.security(&cat)?;
         self.o.kind(rec::END)?;
         // O gbak grava em blocos.
@@ -233,25 +259,70 @@ impl Backup<'_> {
 
     // ------------------------------------------------------------ definições no arquivo
 
-    fn basics(&mut self, cat: &Catalog) -> Res<()> {
-        let mut used: HashMap<u8, i64> = HashMap::new();
-        for c in cat.collations.values() {
-            let n = used.entry(c.cs).or_insert(126);
-            self.colls.insert(c.coll.id, *n);
-            *n -= 1;
-        }
-        for d in cat.domains.values() {
-            self.say(format!("    writing domain {}", d.name));
-            self.domain(&d.name, &d.desc, d.not_null, &d.comment, &d.owner)?;
-        }
+    /// Escolhe os domínios implícitos de tudo o que vai na cópia.
+    fn implicits(&mut self, cat: &Catalog) {
+        let mut put = |k: (char, &str, &str), desc: Desc, owner: &str, blr: Option<Vec<u8>>, text: Option<String>| {
+            self.source.insert((k.0, k.1.into(), k.2.into()), self.implicit.len());
+            self.implicit.push(Implicit { desc, owner: owner.into(), blr, text });
+        };
         for r in cat.relations.values().filter(|r| !r.is_view()) {
-            for f in r.fields.iter().filter(|f| f.domain.is_none() && f.computed.is_none()) {
-                // Na mesma ordem em que `relations` os cita.
-                self.implicit += 1;
-                let n = self.implicit_name(cat, self.implicit);
-                self.domain(&n, &f.desc, false, &None, &r.owner)?;
+            for f in &r.fields {
+                let blr = self.code.computed.get(&(r.name.clone(), f.name.clone())).cloned();
+                if f.computed.is_none() && f.domain.is_none() || blr.is_some() {
+                    put(('T', &r.name, &f.name), f.desc, &r.owner, blr, f.computed.as_ref().map(|c| format!("({c})")));
+                }
             }
         }
+        for r in cat.relations.values() {
+            let Some(v) = self.code.views.get(&r.name) else { continue };
+            for (f, x) in r.fields.iter().zip(&v.fields) {
+                if x.base.is_none() {
+                    put(('T', &r.name, &f.name), f.desc, &r.owner, x.blr.clone(), None);
+                }
+            }
+        }
+        for (key, r) in cat.functions.iter().chain(&cat.procedures).filter(|(k, r)| self.code.routines.contains_key(&(r.func, (*k).clone()))) {
+            for p in r.ret.iter().chain(&r.ins).chain(&r.outs) {
+                // O tipo de uma coluna do sistema não tem domínio que se possa citar.
+                let known = match &p.like {
+                    Like::Column(t, _) => cat.relations.contains_key(t),
+                    Like::Domain(_) => true,
+                    Like::None => p.domain.is_some(),
+                };
+                if !known {
+                    put((if r.func { 'F' } else { 'P' }, key, &p.name), p.desc, &r.owner, None, None);
+                }
+            }
+        }
+    }
+    fn implicit_of(&self, cat: &Catalog, k: char, a: &str, b: &str) -> Res<String> {
+        let n = self.source.get(&(k, a.into(), b.into())).ok_or_else(|| gds("random").s(format!("type of {a}.{b} not found")))?;
+        Ok(self.implicit_name(cat, n + 1))
+    }
+    /// Domínio de uma coluna de tabela ou visão.
+    fn column_source(&self, cat: &Catalog, rel: &str, col: &str) -> Res<String> {
+        if let Some(d) = cat.relations.get(rel).and_then(|r| r.field(col)).filter(|f| f.computed.is_none()).and_then(|f| f.domain.clone()) {
+            return Ok(d);
+        }
+        if let (Some(r), Some(v)) = (cat.relations.get(rel), self.code.views.get(rel)) {
+            if let Some((_, t, c)) = r.fields.iter().position(|f| f.name == col).and_then(|i| v.fields[i].base.as_ref()) {
+                return self.column_source(cat, t, c);
+            }
+        }
+        self.implicit_of(cat, 'T', rel, col)
+    }
+
+    fn basics(&mut self, cat: &Catalog) -> Res<()> {
+        for d in cat.domains.values() {
+            self.say(format!("    writing domain {}", d.name));
+            self.domain(&d.name, &d.desc, d.not_null, &d.comment, &d.owner, None)?;
+        }
+        let list = std::mem::take(&mut self.implicit);
+        for (k, i) in list.iter().enumerate() {
+            let n = self.implicit_name(cat, k + 1);
+            self.domain(&n, &i.desc, false, &None, &i.owner, Some(i))?;
+        }
+        self.implicit = list;
         for (cs, n) in &cat.default_colls {
             self.o.kind(rec::CHARSET)?.text(1, charset::by_id(*cs).name)?.text(4, n)?.end()?;
         }
@@ -299,10 +370,20 @@ impl Backup<'_> {
     fn coll(&self, d: &Desc) -> i64 {
         self.colls.get(&d.coll.id).copied().unwrap_or(d.coll.id as i64)
     }
-    fn domain(&mut self, name: &str, d: &Desc, not_null: bool, comment: &Option<String>, owner: &str) -> Res<()> {
+    fn domain(&mut self, name: &str, d: &Desc, not_null: bool, comment: &Option<String>, owner: &str, own: Option<&Implicit>) -> Res<()> {
         self.o.kind(rec::DOMAIN)?.text(1, name)?;
         self.desc(d, true)?;
         self.o.long(35, comment)?;
+        if let Some(i) = own {
+            self.o.blr(18, i.blr.as_ref())?.long(37, &i.text)?;
+        } else if let Some(d) = self.cat.domains.get(name) {
+            if let (Some(b), Some(t)) = (self.code.domain_default.get(name), &d.default) {
+                self.o.blr(15, Some(b))?.src(39, format!("default {t}"))?;
+            }
+            if let (Some(b), Some(t)) = (self.code.domain_check.get(name), &d.check) {
+                self.o.blr(20, Some(b))?.src(36, format!("check ({t})"))?;
+            }
+        }
         if not_null {
             self.o.int(38, 1)?;
         }
@@ -322,7 +403,6 @@ impl Backup<'_> {
     }
 
     fn relations(&mut self, cat: &Catalog) -> Res<()> {
-        let mut k = 0;
         for r in cat.relations.values().filter(|r| !r.is_view()) {
             self.say(format!("    writing table {}", r.name));
             self.o.kind(rec::RELATION)?.text(1, &r.name)?.int(16, 1)?;
@@ -341,14 +421,18 @@ impl Backup<'_> {
                 self.o.flag(20, d)?;
             }
             self.o.end()?;
-            for (i, f) in stored(r).enumerate() {
-                let source = f.domain.clone().unwrap_or_else(|| {
-                    k += 1;
-                    self.implicit_name(cat, k)
-                });
+            for (i, f) in self.fields(r).into_iter().enumerate() {
+                let source = self.column_source(cat, &r.name, &f.name)?;
                 self.o.kind(rec::FIELD)?.text(1, &f.name)?.text(2, &source)?.long(35, &f.comment)?.int(13, i as i64)?;
                 self.desc(&f.desc, false)?;
-                self.o.int(22, i as i64 + 1)?.int(24, 0)?.int(34, 1)?;
+                self.o.int(22, i as i64 + 1)?.int(24, 0)?.int(34, f.computed.is_none() as i64)?;
+                if f.computed.is_some() {
+                    self.o.int(23, 1)?.end()?;
+                    continue;
+                }
+                if let (Some(b), Some(t)) = (self.code.default.get(&(r.name.clone(), f.name.clone())), &f.default) {
+                    self.o.blr(15, Some(b))?.src(39, format!("default {t}"))?;
+                }
                 if f.collate.is_some() && f.domain.is_some() {
                     self.o.int(43, self.coll(&element(&f.desc)))?;
                 }
@@ -369,6 +453,230 @@ impl Backup<'_> {
             }
             self.o.kind(rec::RELATION_END)?;
         }
+        Ok(())
+    }
+    /// Colunas que vão na cópia, na ordem delas.
+    fn fields<'r>(&self, r: &'r Relation) -> Vec<&'r Field> {
+        r.fields.iter().filter(|f| f.computed.is_none() || self.code.computed.contains_key(&(r.name.clone(), f.name.clone()))).collect()
+    }
+
+    /// Visões, cada uma depois das que usa.
+    fn views(&mut self, cat: &Catalog) -> Res<()> {
+        fn go<'c>(n: &str, code: &'c Code, order: &mut Vec<&'c str>) {
+            if let Some((n, v)) = code.views.get_key_value(n).filter(|v| !order.contains(&v.0.as_str())) {
+                v.sources.iter().filter(|s| s.kind == 1).for_each(|s| go(&s.name, code, order));
+                order.push(n);
+            }
+        }
+        let code = self.code.clone();
+        let mut order = vec![];
+        cat.relations.keys().for_each(|n| go(n, &code, &mut order));
+        for n in order {
+            let (Some(r), Some(v)) = (cat.relations.get(n), code.views.get(n)) else { continue };
+            let Some(def) = &r.view else { continue };
+            self.say(format!("    writing view {n}"));
+            self.o.kind(rec::RELATION)?.text(1, n)?.blr(2, Some(&v.blr))?.int(16, 1)?;
+            self.class(8)?;
+            self.o.src(14, format!("{}{}", def.text, if def.check { " with check option" } else { "" }))?.long(13, &r.comment)?.text(12, &r.owner)?.int(18, 1)?;
+            if let Some(d) = r.definer {
+                self.o.flag(20, d)?;
+            }
+            self.o.end()?;
+            for (i, (f, x)) in r.fields.iter().zip(&v.fields).enumerate() {
+                let source = self.column_source(cat, n, &f.name)?;
+                self.o.kind(rec::FIELD)?.text(1, &f.name)?.text(2, &source)?.long(35, &f.comment)?.int(13, i as i64)?;
+                self.desc(&f.desc, false)?;
+                self.o.int(22, i as i64 + 1)?.int(24, 0)?;
+                match &x.base {
+                    Some((ctx, _, col)) => {
+                        if f.desc.is_text() || f.desc.ty == Ty::Blob(1) {
+                            self.o.int(43, self.coll(&f.desc))?;
+                        }
+                        self.o.int(34, v.updatable as i64)?.int(4, *ctx as i64)?.text(3, col)?
+                    }
+                    None => self.o.int(34, 0)?.int(4, 0)?.int(23, 1)?,
+                };
+                self.o.end()?;
+            }
+            for x in &v.sources {
+                self.o.kind(rec::VIEW_SOURCE)?.text(8, &x.name)?.int(9, x.ctx as i64)?.text(10, &x.alias)?.int(11, x.kind)?;
+                if let Some(p) = &x.package {
+                    self.o.text(12, p)?;
+                }
+                self.o.end()?;
+            }
+            self.o.kind(rec::RELATION_END)?;
+        }
+        Ok(())
+    }
+
+    fn routines(&mut self, cat: &Catalog) -> Res<()> {
+        let code = self.code.clone();
+        for (key, r) in cat.functions.iter().chain(&cat.procedures) {
+            let Some(c) = code.routines.get(&(r.func, key.clone())) else { continue };
+            self.say(format!("    writing {} {key}", if r.func { "function" } else { "stored procedure" }));
+            // O texto das rotinas de pacotes está no pacote.
+            let body = r.package.is_none().then(|| r.text.get(r.body_pos..).unwrap_or_default().trim_start().to_string());
+            if r.func {
+                self.o.kind(rec::FUNCTION)?;
+                if let Some(p) = &r.package {
+                    self.o.text(11, p)?.int(12, r.private as i64)?;
+                }
+                self.o.text(1, &r.name)?.int(6, 0)?.int(8, 0)?.text(7, "")?.long(9, &r.comment)?.blr(13, Some(&c.blr))?.long(14, &body)?.int(15, 1)?.blr(16, Some(&c.debug))?;
+                self.class(17)?;
+                self.o.text(18, &r.owner)?.int(20, r.deterministic as i64)?;
+                if let Some(d) = r.definer {
+                    self.o.flag(22, d)?;
+                }
+                self.o.end()?;
+                for (i, p) in r.ret.iter().chain(&r.ins).enumerate() {
+                    self.o.kind(rec::ARGUMENT)?;
+                    if let Some(p) = &r.package {
+                        self.o.text(10, p)?;
+                    }
+                    self.o.text(1, &r.name)?.int(2, i as i64)?;
+                    for t in 3..=7 {
+                        self.o.int(t, 0)?;
+                    }
+                    if i > 0 {
+                        self.o.text(11, &p.name)?;
+                    }
+                    self.param(cat, key, true, p, [12, 13, 14, 16, 17, 18, 19, 20])?;
+                }
+                self.o.kind(rec::FUNCTION_END)?;
+                continue;
+            }
+            self.o.kind(rec::PROCEDURE)?;
+            if let Some(p) = &r.package {
+                self.o.text(16, p)?.int(17, r.private as i64)?;
+            }
+            self.o.text(1, &r.name)?.int(2, r.ins.len() as i64)?.int(3, r.outs.len() as i64)?.long(5, &r.comment)?.long(7, &body)?.blr(8, Some(&c.blr))?;
+            self.class(9)?;
+            self.o.text(10, &r.owner)?.int(11, if r.selectable { 1 } else { 2 })?.int(12, 1)?.blr(13, Some(&c.debug))?;
+            if let Some(d) = r.definer {
+                self.o.flag(19, d)?;
+            }
+            self.o.end()?;
+            for (out, list) in [(0, &r.ins), (1, &r.outs)] {
+                for (i, p) in list.iter().enumerate() {
+                    self.o.kind(rec::PARAMETER)?.text(1, &p.name)?.int(2, i as i64)?.int(3, out)?;
+                    self.param(cat, key, false, p, [4, 7, 8, 10, 11, 12, 13, 6])?;
+                }
+            }
+            self.o.kind(rec::PROCEDURE_END)?;
+        }
+        for p in cat.packages.values().filter(|p| code.packages.contains(&p.name)) {
+            self.say(format!("    writing package {}", p.name));
+            self.o.kind(rec::PACKAGE)?.text(1, &p.name)?.src(2, &p.header)?.long(3, &p.body)?.int(4, p.body.is_some() as i64)?;
+            self.class(5)?;
+            self.o.text(6, &p.owner)?.long(7, &p.comment)?;
+            if let Some(d) = p.definer {
+                self.o.flag(9, d)?;
+            }
+            self.o.end()?;
+        }
+        Ok(())
+    }
+    /// O fim de um parâmetro. `t` são as etiquetas de domínio, código e texto do padrão, NOT NULL,
+    /// TYPE OF, coluna, tabela e comentário.
+    fn param(&mut self, cat: &Catalog, key: &str, func: bool, p: &Param, t: [u8; 8]) -> Res<()> {
+        let mut column = None;
+        let source = match (&p.like, &p.domain) {
+            (Like::Column(r, c), _) if cat.relations.contains_key(r) => {
+                column = Some((r, c));
+                self.column_source(cat, r, c)?
+            }
+            (Like::Domain(d), _) | (Like::None, Some(d)) => d.clone(),
+            _ => self.implicit_of(cat, if func { 'F' } else { 'P' }, key, &p.name)?,
+        };
+        self.o.text(t[0], &source)?;
+        let code = self.code.clone();
+        if let (Some(b), Some(d)) = (code.params.get(&(func, key.into(), p.name.clone())), &p.default) {
+            self.o.blr(t[1], Some(b))?.src(t[2], format!("= {d}"))?;
+        }
+        let own = p.domain.as_ref().and_then(|d| cat.domains.get(d)).is_some_and(|d| d.not_null);
+        if p.not_null && !own {
+            self.o.int(t[3], 1)?;
+        }
+        self.o.int(t[4], (column.is_some() || matches!(p.like, Like::Domain(_))) as i64)?;
+        if let Some((r, c)) = column {
+            self.o.text(t[5], c)?.text(t[6], r)?;
+        }
+        self.o.long(t[7], &p.comment)?.end()
+    }
+
+    /// Gatilho CHECK_n, com o número que tem aqui se estiver livre.
+    fn check_name(&mut self, n: u32) -> String {
+        let n = if n > 0 && !self.checks.contains(&n) { n } else { self.checks.last().unwrap_or(&0) + 1 };
+        self.checks.insert(n);
+        format!("CHECK_{n}")
+    }
+    fn system_trigger(&mut self, name: &str, table: &str, kind: i64, blr: &Vec<u8>, text: Option<String>, system: i64) -> Res<()> {
+        self.o.kind(rec::TRIGGER)?.text(4, name)?.text(5, table)?.int(6, 0)?.int(1, kind)?.blr(2, Some(blr))?.long(10, &text)?;
+        self.o.int(8, system)?.int(9, 0)?.int(12, if system == 4 { 3 } else { 1 })?.int(13, 1)?.end()
+    }
+    /// Devolve as restrições e os gatilhos que as cumprem.
+    fn triggers(&mut self, cat: &Catalog) -> Res<Vec<(String, String)>> {
+        let code = self.code.clone();
+        let mut links = vec![];
+        self.checks = cat.triggers.keys().filter_map(|n| n.strip_prefix("CHECK_")?.parse().ok()).collect();
+        for r in cat.relations.values() {
+            if let (Some(v), Some((update, insert))) = (&r.view, code.views.get(&r.name).and_then(|v| v.check.as_ref())) {
+                for (k, kind, blr) in [(0, 3, update), (1, 1, insert)] {
+                    let n = self.check_name(if v.trig > 0 { v.trig + k } else { 0 });
+                    self.system_trigger(&n, &r.name, kind, blr, None, 5)?;
+                }
+            }
+            for k in &r.constraints {
+                match &k.kind {
+                    ConType::Check { text, trig } => {
+                        let Some(b) = code.checks.get(&(r.name.clone(), k.name.clone())) else { continue };
+                        for (i, kind) in [(0, 1), (1, 3)] {
+                            let n = self.check_name(if *trig > 0 { trig + i } else { 0 });
+                            self.system_trigger(&n, &r.name, kind, b, Some(format!("CHECK ({text})")), 3)?;
+                            links.push((k.name.clone(), n));
+                        }
+                    }
+                    ConType::Foreign { trig, index, table, ref_index, on_update, on_delete } => {
+                        let (Some(i), Some(p)) = (cat.indexes.get(index), cat.indexes.get(ref_index)) else { continue };
+                        let cols: Vec<_> = i.cols.iter().cloned().zip(p.cols.iter().cloned()).collect();
+                        let mut at = *trig;
+                        for (action, update) in [(on_update, true), (on_delete, false)] {
+                            let Some(b) = blrgen::foreign_action(&r.name, &cols, *action, update)? else { continue };
+                            let n = self.check_name(at);
+                            at += (at > 0) as u32;
+                            self.system_trigger(&n, table, if update { 4 } else { 6 }, &b, None, 4)?;
+                            links.push((k.name.clone(), n));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for t in cat.triggers.values() {
+            let Some(c) = code.triggers.get(&t.name) else { continue };
+            self.say(format!("    writing trigger {}", t.name));
+            self.o.kind(rec::TRIGGER)?.text(4, &t.name)?;
+            if let Some(r) = &t.table {
+                self.o.text(5, r)?;
+            }
+            let kind = sys::trigger_type(&t.events);
+            self.o.int(6, t.pos as i64)?.int(if matches!(t.events, TrigEvents::Ddl(..)) { 17 } else { 1 }, kind)?.blr(2, Some(&c.blr))?.src(10, &t.text)?.long(11, &t.comment)?;
+            self.o.int(8, 0)?.int(9, !t.active as i64)?.int(12, 1)?.int(13, 1)?.blr(14, Some(&c.debug))?;
+            if let Some(d) = t.definer {
+                self.o.flag(19, d)?;
+            }
+            self.o.end()?;
+        }
+        Ok(links)
+    }
+
+    /// O índice e as colunas de que depende estão na cópia.
+    fn in_file(&self, cat: &Catalog, i: &Index) -> bool {
+        self.code.indexes.contains_key(&i.name) && cat.relations.contains_key(&i.table)
+    }
+
+    fn objects(&mut self, cat: &Catalog) -> Res<()> {
         for g in cat.generators.values() {
             let v = self.a.db.gen_add(g.id, 0);
             self.say(format!("    writing generator {} value: {v}", g.name));
@@ -399,7 +707,8 @@ impl Backup<'_> {
 
     fn data(&mut self, cat: &Catalog, r: &Arc<Relation>) -> Res<()> {
         self.o.kind(rec::RELATION_DATA)?.text(1, &r.name)?.end()?;
-        let list: Vec<_> = cat.table_indexes(&r.name).filter(|i| in_file(cat, i) && !self.late.contains(&i.name)).collect();
+        let code = self.code.clone();
+        let list: Vec<_> = cat.table_indexes(&r.name).filter(|i| self.in_file(cat, i)).collect();
         for i in list {
             self.say(format!("    writing index {}", i.name));
             self.o.kind(rec::INDEX)?.text(1, &i.name)?.int(2, i.cols.len() as i64)?.int(3, !i.active as i64)?.int(4, i.unique as i64)?;
@@ -407,6 +716,14 @@ impl Backup<'_> {
                 self.o.text(5, c)?;
             }
             self.o.long(9, &i.comment)?.int(7, i.desc as i64)?;
+            if let Some((e, k)) = code.indexes.get(&i.name) {
+                if let (Some(b), Some(t)) = (e, &i.expr) {
+                    self.o.src(10, format!("({t})"))?.blr(11, Some(b))?;
+                }
+                if let (Some(b), Some(t)) = (k, &i.cond) {
+                    self.o.src(12, format!("where {t}"))?.blr(13, Some(b))?;
+                }
+            }
             if let Some(ConType::Foreign { ref_index, .. }) = r.constraints.iter().map(|c| &c.kind).find(|k| matches!(k, ConType::Foreign { index, .. } if *index == i.name)) {
                 self.o.text(8, ref_index)?;
             }
@@ -421,7 +738,8 @@ impl Backup<'_> {
 
     fn rows(&mut self, r: &Arc<Relation>) -> Res<()> {
         self.say(format!("    writing data for table {}", r.name));
-        let cols: Vec<&Field> = stored(r).collect();
+        // Cada coluna com o número que tem no arquivo, onde as calculadas também contam.
+        let (nums, cols): (Vec<usize>, Vec<&Field>) = self.fields(r).into_iter().enumerate().filter(|f| f.1.computed.is_none()).map(|(i, f)| (i + 1, f)).unzip();
         // Tamanho da mensagem em memória, com um indicador de nulo de dois bytes por coluna.
         let len = cols.iter().fold(0usize, |at, f| {
             let (n, align) = message(&f.desc);
@@ -455,16 +773,17 @@ impl Backup<'_> {
                         _ => None,
                     };
                     b.extend([0, 0, 0, 0x80 * full.is_some() as u8, 0, 0, 0, full.is_some() as u8]);
-                    extra.extend(full.map(|x| (i + 1, &f.desc, x)));
+                    extra.extend(full.map(|x| (i, &f.desc, x)));
                 }
                 for v in &vals {
                     b.extend((-(v.is_null() as i32)).to_be_bytes());
                 }
                 self.o.kind(rec::DATA)?.int(1, len as i64)?.int(17, b.len() as i64)?.raw(&[2])?.packed(&b)?;
-                for (n, d, x) in extra {
+                for (i, d, x) in extra {
+                    let n = nums[i];
                     if let Ty::Array(a) = d.ty {
                         if !self.array(n, &a, &x)? && odd.insert(n) {
-                            self.warn(format!("table {}, column {}: arrays with other bounds were fitted to the column", r.name, cols[n - 1].name));
+                            self.warn(format!("table {}, column {}: arrays with other bounds were fitted to the column", r.name, cols[i].name));
                         }
                         continue;
                     }
@@ -498,28 +817,26 @@ impl Backup<'_> {
 
     // ------------------------------------------------------------ definições depois dos dados
 
-    fn constraints(&mut self, cat: &Catalog) -> Res<()> {
+    fn constraints(&mut self, cat: &Catalog, links: Vec<(String, String)>) -> Res<()> {
         let mut after = vec![];
         for r in cat.relations.values() {
             for k in &r.constraints {
                 let (kind, index) = match &k.kind {
                     ConType::Primary { index } => ("PRIMARY KEY", Some(index)),
                     ConType::Unique { index } => ("UNIQUE", Some(index)),
-                    ConType::Foreign { index, table, ref_index, .. } => {
-                        if self.late.contains(index) {
-                            continue;
-                        }
+                    ConType::Foreign { index, table, ref_index, on_update, on_delete, .. } => {
                         let target = cat.relations.get(table).and_then(|t| {
                             t.constraints.iter().find(|c| matches!(&c.kind, ConType::Primary { index } | ConType::Unique { index } if index == ref_index)).map(|c| c.name.clone())
                         });
                         let Some(target) = target else { return Err(gds("random").s(format!("constraint {} without target", k.name))) };
-                        after.push((k.name.clone(), Some(target), None));
+                        after.push((k.name.clone(), Some((target, *on_update, *on_delete)), None));
                         ("FOREIGN KEY", Some(index))
                     }
                     ConType::NotNull { col } => {
                         after.push((k.name.clone(), None, Some(col.clone())));
                         ("NOT NULL", None)
                     }
+                    ConType::Check { .. } if self.code.checks.contains_key(&(r.name.clone(), k.name.clone())) => ("CHECK", None),
                     ConType::Check { .. } => continue,
                 };
                 self.o.kind(rec::CONSTRAINT)?.text(1, &k.name)?.text(2, kind)?.text(3, &r.name)?.text(4, "NO")?.text(5, "NO")?;
@@ -530,14 +847,23 @@ impl Backup<'_> {
             }
         }
         for (n, target, _) in &after {
-            if let Some(t) = target {
-                self.o.kind(rec::REFERENCE)?.text(1, n)?.text(2, t)?.text(3, "FULL")?.text(4, "RESTRICT")?.text(5, "RESTRICT")?.end()?;
+            if let Some((t, update, delete)) = target {
+                let rule = |a: &RefAction| match a {
+                    RefAction::NoAction => "RESTRICT",
+                    RefAction::Cascade => "CASCADE",
+                    RefAction::SetNull => "SET NULL",
+                    RefAction::SetDefault => "SET DEFAULT",
+                };
+                self.o.kind(rec::REFERENCE)?.text(1, n)?.text(2, t)?.text(3, "FULL")?.text(4, rule(update))?.text(5, rule(delete))?.end()?;
             }
         }
         for (n, _, col) in &after {
             if let Some(c) = col {
                 self.o.kind(rec::CHECK)?.text(1, n)?.text(2, c)?.end()?;
             }
+        }
+        for (n, trigger) in links {
+            self.o.kind(rec::CHECK)?.text(1, &n)?.text(2, &trigger)?.end()?;
         }
         Ok(())
     }
@@ -562,12 +888,16 @@ impl Backup<'_> {
             self.o.long(10, &m.comment)?.end()?;
         }
         // Para o Firebird, até o dono precisa dos seus privilégios por escrito.
-        let rels = cat.relations.values().filter(|r| !r.is_view()).map(|r| (&r.name, &r.owner, "SIUDR", 0));
+        let code = self.code.clone();
+        let rels = cat.relations.values().filter(|r| code.has(cat, ObjKind::View, &r.name)).map(|r| (&r.name, &r.owner, "SIUDR", 0));
         let owned: Vec<_> = rels
             .chain(cat.generators.values().filter(|g| !g.system).map(|g| (&g.name, &g.owner, "G", 14)))
             .chain(cat.exceptions.values().map(|x| (&x.name, &x.owner, "G", 7)))
             .chain(cat.domains.values().map(|d| (&d.name, &d.owner, "G", 9)))
             .chain(cat.collations.values().map(|c| (&c.name, &cat.owner, "G", 17)))
+            .chain(cat.procedures.iter().filter(|r| r.1.package.is_none() && code.has(cat, ObjKind::Procedure, r.0)).map(|r| (r.0, &r.1.owner, "X", 5)))
+            .chain(cat.functions.iter().filter(|r| r.1.package.is_none() && code.has(cat, ObjKind::Function, r.0)).map(|r| (r.0, &r.1.owner, "X", 15)))
+            .chain(cat.packages.values().filter(|p| code.packages.contains(&p.name)).map(|p| (&p.name, &p.owner, "X", 18)))
             .map(|(n, o, p, k)| (n.clone(), o.clone(), p, k))
             .collect();
         for (n, o, privs, k) in owned {
@@ -575,7 +905,7 @@ impl Backup<'_> {
                 self.o.kind(rec::PRIVILEGE)?.text(1, &o)?.text(2, &o)?.text(3, &p.to_string())?.int(4, 1)?.text(5, &n)?.int(7, 8)?.int(8, k)?.end()?;
             }
         }
-        for g in cat.grants.iter().filter(|g| !late_grant(g)) {
+        for g in cat.grants.iter().filter(|g| !late_grant(cat, &code, g)) {
             let ddl = g.object.is_empty();
             let (k, name) = if ddl {
                 let (k, n) = sys::ddl_class(g.kind);
@@ -597,6 +927,7 @@ impl Backup<'_> {
 
     fn script(&mut self, cat: &Catalog) {
         let mut s = Script::default();
+        let code = self.code.clone();
         // Domínios cujas expressões não citam rotinas nem tabelas; os outros esperam por elas.
         let cites = |t: &str| {
             crate::lexer::lex(t).is_ok_and(|v| {
@@ -605,10 +936,10 @@ impl Backup<'_> {
         };
         let mut domains = [vec![], vec![]];
         for d in cat.domains.values() {
-            if let Some(t) = &d.default {
+            if let Some(t) = d.default.as_ref().filter(|_| !code.domain_default.contains_key(&d.name)) {
                 domains[cites(t) as usize].push(format!("ALTER DOMAIN {} SET DEFAULT {t}", q(&d.name)));
             }
-            if let Some(t) = &d.check {
+            if let Some(t) = d.check.as_ref().filter(|_| !code.domain_check.contains_key(&d.name)) {
                 domains[cites(t) as usize].push(format!("ALTER DOMAIN {} ADD CONSTRAINT CHECK ({t})", q(&d.name)));
             }
         }
@@ -656,12 +987,15 @@ impl Backup<'_> {
             match n {
                 Node::Rel(n) => {
                     let Some(r) = cat.relations.get(n) else { continue };
-                    if r.is_view() { view(&mut s, r) } else { computed(&mut s, r) }
+                    match code.has(cat, ObjKind::View, n) {
+                        false => view(&mut s, r),
+                        true => computed(&mut s, r, &code),
+                    }
                 }
-                Node::Proc(n) => cat.procedures.get(n).into_iter().for_each(|r| stub(&mut s, r)),
-                Node::Func(n) => cat.functions.get(n).into_iter().for_each(|r| stub(&mut s, r)),
+                Node::Proc(n) => cat.procedures.get(n).filter(|_| !code.has(cat, ObjKind::Procedure, n)).into_iter().for_each(|r| stub(&mut s, r)),
+                Node::Func(n) => cat.functions.get(n).filter(|_| !code.has(cat, ObjKind::Function, n)).into_iter().for_each(|r| stub(&mut s, r)),
                 Node::Pack(n) => {
-                    let Some(p) = cat.packages.get(n) else { continue };
+                    let Some(p) = cat.packages.get(n).filter(|_| !code.packages.contains(n)) else { continue };
                     s.add(format!("CREATE OR ALTER PACKAGE {}{} AS\n{}", q(n), security(p.definer), p.header));
                 }
             }
@@ -669,15 +1003,15 @@ impl Backup<'_> {
         s.cmds.extend(later);
         for r in cat.relations.values().filter(|r| !r.is_view()) {
             for f in &r.fields {
-                if let (Some(t), None, false) = (&f.default, &f.identity, f.desc.is_array()) {
+                if let (Some(t), None, false, false) = (&f.default, &f.identity, f.desc.is_array(), code.default.contains_key(&(r.name.clone(), f.name.clone()))) {
                     s.add(format!("ALTER TABLE {} ALTER {} SET DEFAULT {t}", q(&r.name), q(&f.name)));
                 }
             }
         }
-        for r in cat.functions.values().chain(cat.procedures.values()).filter(|r| r.package.is_none()) {
+        for (_, r) in cat.functions.iter().chain(&cat.procedures).filter(|(k, r)| r.package.is_none() && !code.routines.contains_key(&(r.func, (*k).clone()))) {
             s.add(format!("CREATE OR ALTER {} {}", if r.func { "FUNCTION" } else { "PROCEDURE" }, r.text));
         }
-        for p in cat.packages.values() {
+        for p in cat.packages.values().filter(|p| !code.packages.contains(&p.name)) {
             if let Some(b) = &p.body {
                 s.add(format!("RECREATE PACKAGE BODY {} AS\n{b}", q(&p.name)));
             }
@@ -685,27 +1019,14 @@ impl Backup<'_> {
         for r in cat.relations.values() {
             for k in &r.constraints {
                 let name = if auto_name(&k.name, "INTEG_") { String::new() } else { format!("CONSTRAINT {} ", q(&k.name)) };
-                match &k.kind {
-                    ConType::Check { text, .. } => s.add(format!("ALTER TABLE {} ADD {name}CHECK ({text})", q(&r.name))),
-                    ConType::Foreign { index, table, ref_index, on_update, on_delete, .. } if self.late.contains(index) => {
-                        let (Some(i), Some(p)) = (cat.indexes.get(index), cat.indexes.get(ref_index)) else { continue };
-                        let rule = |w: &str, a: &RefAction| match a {
-                            RefAction::NoAction => String::new(),
-                            RefAction::Cascade => format!(" ON {w} CASCADE"),
-                            RefAction::SetNull => format!(" ON {w} SET NULL"),
-                            RefAction::SetDefault => format!(" ON {w} SET DEFAULT"),
-                        };
-                        let using = if auto_name(index, "RDB$FOREIGN") || *index == k.name && !i.desc { String::new() } else { format!(" USING {}INDEX {}", if i.desc { "DESCENDING " } else { "" }, q(index)) };
-                        s.add(format!(
-                            "ALTER TABLE {} ADD {name}FOREIGN KEY ({}) REFERENCES {} ({}){}{}{using}",
-                            q(&r.name), list(&i.cols), q(table), list(&p.cols), rule("UPDATE", on_update), rule("DELETE", on_delete)
-                        ));
+                if let ConType::Check { text, .. } = &k.kind {
+                    if !code.checks.contains_key(&(r.name.clone(), k.name.clone())) {
+                        s.add(format!("ALTER TABLE {} ADD {name}CHECK ({text})", q(&r.name)));
                     }
-                    _ => {}
                 }
             }
         }
-        for i in cat.indexes.values().filter(|i| !in_file(cat, i)) {
+        for i in cat.indexes.values().filter(|i| !self.in_file(cat, i)) {
             let cols = i.expr.as_ref().map_or_else(|| format!("({})", list(&i.cols)), |e| format!("COMPUTED BY ({e})"));
             let cond = i.cond.as_ref().map_or(String::new(), |c| format!(" WHERE {c}"));
             s.add(format!("CREATE {}{}INDEX {} ON {} {cols}{cond}", if i.unique { "UNIQUE " } else { "" }, if i.desc { "DESCENDING " } else { "" }, q(&i.name), q(&i.table)));
@@ -719,14 +1040,15 @@ impl Backup<'_> {
             }
         };
         for r in cat.relations.values() {
-            if r.is_view() {
+            let out = !code.has(cat, ObjKind::View, &r.name);
+            if out {
                 comment(&mut s, "VIEW", q(&r.name), &r.comment);
             }
-            for f in r.fields.iter().filter(|f| r.is_view() || f.computed.is_some()) {
+            for f in r.fields.iter().filter(|f| out || f.computed.is_some() && !code.computed.contains_key(&(r.name.clone(), f.name.clone()))) {
                 comment(&mut s, "COLUMN", format!("{}.{}", q(&r.name), q(&f.name)), &f.comment);
             }
         }
-        for r in cat.functions.values().chain(cat.procedures.values()).filter(|r| !r.private) {
+        for (_, r) in cat.functions.iter().chain(&cat.procedures).filter(|(k, r)| !r.private && !code.routines.contains_key(&(r.func, (*k).clone()))) {
             let what = if r.func { "FUNCTION" } else { "PROCEDURE" };
             let n = r.package.as_ref().map_or(String::new(), |p| format!("{}.", q(p))) + &q(&r.name);
             comment(&mut s, what, n.clone(), &r.comment);
@@ -734,17 +1056,17 @@ impl Backup<'_> {
                 comment(&mut s, &format!("{what} PARAMETER"), format!("{n}.{}", q(&p.name)), &p.comment);
             }
         }
-        cat.packages.values().for_each(|p| comment(&mut s, "PACKAGE", q(&p.name), &p.comment));
-        for i in cat.indexes.values().filter(|i| !in_file(cat, i) || self.late.contains(&i.name) && !auto_name(&i.name, "RDB$FOREIGN")) {
+        cat.packages.values().filter(|p| !code.packages.contains(&p.name)).for_each(|p| comment(&mut s, "PACKAGE", q(&p.name), &p.comment));
+        for i in cat.indexes.values().filter(|i| !self.in_file(cat, i)) {
             comment(&mut s, "INDEX", q(&i.name), &i.comment);
         }
         // Os gatilhos de banco e de DDL ficam por último, para não dispararem com o próprio script.
-        let (tables, others): (Vec<_>, Vec<_>) = cat.triggers.values().partition(|t| t.table.is_some());
+        let (tables, others): (Vec<_>, Vec<_>) = cat.triggers.values().filter(|t| !code.triggers.contains_key(&t.name)).partition(|t| t.table.is_some());
         for t in &tables {
             trigger(&mut s, t);
             comment(&mut s, "TRIGGER", q(&t.name), &t.comment);
         }
-        for g in cat.grants.iter().filter(|g| late_grant(g)) {
+        for g in cat.grants.iter().filter(|g| late_grant(cat, &code, g)) {
             if g.grantee_kind != ObjKind::Trigger || tables.iter().any(|t| t.name == g.grantee) {
                 s.cmds.extend(grant(cat, g));
             }
@@ -753,11 +1075,12 @@ impl Backup<'_> {
             trigger(&mut s, t);
             comment(&mut s, "TRIGGER", q(&t.name), &t.comment);
         }
-        for g in cat.grants.iter().filter(|g| late_grant(g) && g.grantee_kind == ObjKind::Trigger && others.iter().any(|t| t.name == g.grantee)) {
+        for g in cat.grants.iter().filter(|g| late_grant(cat, &code, g) && g.grantee_kind == ObjKind::Trigger && others.iter().any(|t| t.name == g.grantee)) {
             s.cmds.extend(grant(cat, g));
         }
-        let owners = cat.relations.values().filter(|r| r.is_view()).map(|r| &r.owner);
-        let owners: BTreeSet<_> = owners.chain(cat.functions.values().chain(cat.procedures.values()).map(|r| &r.owner)).chain(cat.packages.values().map(|p| &p.owner)).collect();
+        let owners = cat.relations.values().filter(|r| !code.has(cat, ObjKind::View, &r.name)).map(|r| &r.owner);
+        let owners = owners.chain(cat.functions.iter().chain(&cat.procedures).filter(|(k, r)| !code.routines.contains_key(&(r.func, (*k).clone()))).map(|r| &r.1.owner));
+        let owners: BTreeSet<_> = owners.chain(cat.packages.values().filter(|p| !code.packages.contains(&p.name)).map(|p| &p.owner)).collect();
         if owners.len() > 1 {
             self.warn("the views and routines in the script will belong to whoever runs it");
         }
@@ -779,18 +1102,9 @@ fn visit(n: &Node, deps: &BTreeMap<Node, BTreeSet<Node>>, done: &mut HashSet<Nod
         order.push(n.clone());
     }
 }
-/// Colunas que têm lugar no registro.
-fn stored(r: &Relation) -> impl Iterator<Item = &Field> {
-    r.fields.iter().filter(|f| f.computed.is_none())
-}
-/// Índices só de colunas não têm nada a compilar.
-fn in_file(cat: &Catalog, i: &Index) -> bool {
-    i.expr.is_none() && i.cond.is_none() && cat.relations.get(&i.table).is_some_and(|r| i.cols.iter().all(|c| r.field(c).is_some_and(|f| f.computed.is_none())))
-}
 /// Privilégios sobre objetos do script, ou dados a eles.
-fn late_grant(g: &Grant) -> bool {
-    let k = |k: ObjKind| matches!(k, ObjKind::View | ObjKind::Procedure | ObjKind::Function | ObjKind::Package | ObjKind::Trigger);
-    !g.object.is_empty() && k(g.kind) || k(g.grantee_kind)
+fn late_grant(cat: &Catalog, code: &Code, g: &Grant) -> bool {
+    !g.object.is_empty() && !code.has(cat, g.kind, &g.object) || !code.has(cat, g.grantee_kind, &g.grantee)
 }
 fn security(d: Option<bool>) -> &'static str {
     match d {
@@ -804,8 +1118,8 @@ fn view(s: &mut Script, r: &Relation) {
     let cols: Vec<String> = r.fields.iter().map(|f| f.name.clone()).collect();
     s.add(format!("CREATE OR ALTER VIEW {} ({}) AS\n{}{}", q(&r.name), list(&cols), v.text, if v.check { " WITH CHECK OPTION" } else { "" }));
 }
-fn computed(s: &mut Script, r: &Relation) {
-    let mut v: Vec<(usize, &Field)> = r.fields.iter().enumerate().filter(|f| f.1.computed.is_some()).collect();
+fn computed(s: &mut Script, r: &Relation, code: &Code) {
+    let mut v: Vec<(usize, &Field)> = r.fields.iter().enumerate().filter(|f| f.1.computed.is_some() && !code.computed.contains_key(&(r.name.clone(), f.1.name.clone()))).collect();
     if v.is_empty() {
         return;
     }
@@ -896,27 +1210,32 @@ pub fn script_path(p: &Path) -> PathBuf {
     suffixed(p, ".sql")
 }
 
-/// Grava em `file` uma cópia do banco de `a` e, se preciso, o script que a completa. Devolve as
+/// Grava em `file` uma cópia do banco de `a` e, se preciso, o script que a completa. Com `script`,
+/// tudo o que precisa de compilação vai nele. Devolve as
 /// mensagens. Os arquivos só recebem o nome final quando estão completos.
-pub fn backup(a: &Att, file: &Path, meta_only: bool) -> Res<String> {
+pub fn backup(a: &Att, file: &Path, meta_only: bool, script: bool) -> Res<String> {
     a.admin.set(true);
     a.no_triggers.set(true);
     a.tz.set(dt::GMT);
     let tx = Arc::new(a.db.begin(a.id, TX));
     a.enter(&tx);
     let cat = a.catalog();
-    let mut late = HashSet::new();
-    for k in cat.relations.values().flat_map(|r| &r.constraints) {
-        if let ConType::Foreign { index, on_update, on_delete, .. } = &k.kind {
-            if (*on_update, *on_delete) != (RefAction::NoAction, RefAction::NoAction) {
-                late.insert(index.clone());
-            }
-        }
+    let mut colls = HashMap::new();
+    let mut used: HashMap<u8, i64> = HashMap::new();
+    for c in cat.collations.values() {
+        let n = used.entry(c.cs).or_insert(126);
+        colls.insert(c.coll.id, *n);
+        *n -= 1;
     }
+    let code = Arc::new(fbkcode::compile(a, &cat, &colls, script));
     let tmp = suffixed(file, ".tmp");
     let mut b = Backup {
-        a, c: Ctx::new(&tx), cat, o: Out(BufWriter::with_capacity(1 << 20, File::create(&tmp)?), 0), s: Script::default(), log: String::new(), warnings: 0, meta_only, colls: HashMap::new(), late, implicit: 0, classes: 0,
+        a, c: Ctx::new(&tx), cat, o: Out(BufWriter::with_capacity(1 << 20, File::create(&tmp)?), 0), s: Script::default(), log: String::new(), warnings: 0, meta_only, colls, code, implicit: vec![], source: HashMap::new(), checks: BTreeSet::new(),
+        classes: 0,
     };
+    for (what, why) in &b.code.clone().left {
+        b.warn(format!("{what} goes to the script: {}", why.replace('\n', ", ")));
+    }
     let r = b.run().and_then(|()| Ok(b.o.0.flush()?)).and_then(|()| Ok(b.o.0.get_ref().sync_all()?));
     tx.rollback();
     let (sql, tmp_sql) = (script_path(file), suffixed(file, ".sql.tmp"));
@@ -941,7 +1260,7 @@ pub fn backup(a: &Att, file: &Path, meta_only: bool) -> Res<String> {
         return Err(e);
     }
     if !b.s.cmds.is_empty() {
-        b.warn(format!("after restoring this backup, run the script {} to create views, routines, triggers and expressions", sql.display()));
+        b.warn(format!("after restoring this backup, run the script {} to create what was left out of it", sql.display()));
     }
     Ok(b.log)
 }

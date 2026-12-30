@@ -172,7 +172,7 @@ pub fn ex_children(e: &Ex) -> Vec<&Ex> {
     }
 }
 
-fn has_agg(e: &Ex) -> bool {
+pub fn has_agg(e: &Ex) -> bool {
     matches!(e, Ex::Agg(a) if a.over.is_none()) || ex_children(e).into_iter().any(has_agg)
 }
 
@@ -210,11 +210,25 @@ fn untyped(x: &Typed) -> bool {
     x.1.ty == Ty::Null && !matches!(x.0, Expr::Const(_))
 }
 
+/// DECODE vira um CASE com comparações "é igual ou ambos nulos".
+fn decode(whens: &[(Ex, Ex)]) -> bool {
+    matches!(whens.first(), Some((Ex::Bin(BinOp::Same, ..), _)))
+}
+/// Valor como o Firebird o passa a outra expressão de texto: o CASE simples sem o
+/// preenchimento de CHAR e o ROUND na escala pedida.
+fn unpadded((e, t): Typed) -> Typed {
+    match (e, t.ty) {
+        (Expr::Pad(a, _), Ty::Text(n)) => (*a, Desc { ty: Ty::Varying(n), ..t }),
+        (Expr::Pad(a, _), _) => (*a, t),
+        (e, _) => (e, t),
+    }
+}
+
 /// Tipo comum de um conjunto de expressões.
 pub fn unify(v: &[Desc], what: &str) -> Res<Desc> {
     let nullable = v.iter().any(|d| d.nullable);
     let v: Vec<Desc> = v.iter().copied().filter(|d| d.ty != Ty::Null).collect();
-    let bad = || dsql(-104).gds("dsql_datatypes_not_comparable").s("").s(what);
+    let bad = || gds("sqlerr").n(-104).gds("dsql_datatypes_not_comparable").s("").s(what);
     let Some(&first) = v.first() else { return Ok(d(Ty::Text(1))) };
     if v.iter().any(Desc::is_array) {
         return Err(gds("sqlerr").n(-804).gds("dsql_datatype_err"));
@@ -408,7 +422,8 @@ impl<'a> Compiler<'a> {
         }
     }
     /// Converte uma expressão para outro tipo, sem custo quando a representação é a mesma.
-    pub fn conv(&self, (e, from): Typed, to: &Desc) -> Expr {
+    pub fn conv(&self, x: Typed, to: &Desc) -> Expr {
+        let (e, from) = if to.is_text() || to.is_blob() { unpadded(x) } else { x };
         if let Expr::Const(Value::Null) = e {
             return e;
         }
@@ -732,9 +747,14 @@ impl<'a> Compiler<'a> {
                     Some(e) => self.ex(e, h.as_ref())?,
                     None => (Expr::Const(Value::Null), d(Ty::Null)),
                 });
-                let (mut v, t) = self.unify_all(vals, "CASE")?;
+                // No CASE simples (e no DECODE) o Firebird só preenche o CHAR na saída.
+                let simple = op.is_some() || decode(whens);
+                let t = unify(&vals.iter().map(|x| x.1).collect::<Vec<_>>(), if decode(whens) { "DECODE" } else { "CASE" })?;
+                let to = if let (true, Ty::Text(n)) = (simple, t.ty) { Desc { ty: Ty::Varying(n), ..t } } else { t };
+                let mut v: Vec<Expr> = vals.into_iter().map(|x| self.conv(x, &to)).collect();
                 let els = v.pop().unwrap_or(Expr::Const(Value::Null));
-                (Expr::Case(conds.into_iter().zip(v).collect(), Box::new(els)), t)
+                let e = Expr::Case(conds.into_iter().zip(v).collect(), Box::new(els));
+                (if to.ty == t.ty { e } else { Expr::Pad(Box::new(e), t) }, t)
             }
             Ex::Cast(a, t) => {
                 let (to, dom, _) = self.type_desc(t)?;
@@ -1098,7 +1118,8 @@ impl<'a> Compiler<'a> {
                 d(f.hint)
             };
             let x = self.ex(a, Some(&h))?;
-            v.push(self.no_array(x));
+            let x = self.no_array(x);
+            v.push(if x.1.is_text() { unpadded(x) } else { x });
         }
         if matches!(f.name, "BASE64_ENCODE" | "BASE64_DECODE" | "HEX_ENCODE" | "HEX_DECODE") && !(v[0].1.is_text() || v[0].1.is_blob()) {
             return Err(gds("tom_strblob"));
@@ -1142,6 +1163,9 @@ impl<'a> Compiler<'a> {
                 t.ty = Ty::Varying(n);
             }
         }
+        if let ("SUBSTRING", Ty::Varying(n), Some(Expr::Const(x @ Value::Int(..)))) = (f.name, t.ty, v.get(2).map(|x| &x.0)) {
+            t.ty = Ty::Varying(x.to_i64().unwrap_or(0).clamp(0, n as i64) as u32);
+        }
         if f.name == "EXTRACT" {
             if let Expr::Const(Value::Str(p)) = &v[0].0 {
                 t = funcs::extract_desc(p);
@@ -1165,7 +1189,10 @@ impl<'a> Compiler<'a> {
         }
         t.nullable = if f.max == 0 || !f.strict { t.nullable } else { v.iter().any(|x| x.1.nullable) || f.name.starts_with("RDB$") };
         let e = v.into_iter().map(|x| x.0).collect();
-        Ok((Expr::Func(f, e, Arc::new((t, descs))), t))
+        let r = Expr::Func(f, e, Arc::new((t, descs)));
+        // O resultado traz a escala pedida; a do tipo só aparece fora de textos.
+        let scaled = matches!(f.name, "ROUND" | "TRUNC") && (t.scale < 0 && t.is_exact() || t.ty == Ty::Double);
+        Ok((if scaled { Expr::Pad(Box::new(r), t) } else { r }, t))
     }
 
     fn ctx_var(&mut self, n: &str, args: &[Ex]) -> Res<Option<Typed>> {
@@ -1322,6 +1349,11 @@ impl<'a> Compiler<'a> {
             None => None,
         };
         Ok(AggC { name: a.name.clone(), args, arg_desc: ds, distinct: a.distinct, filter, desc: desc.null_if(!nn) })
+    }
+
+    /// Tipo do resultado de uma função agregada cujos argumentos já estão em escopo.
+    pub fn agg_desc(&mut self, a: &Agg) -> Res<Desc> {
+        Ok(self.agg_c(a)?.desc)
     }
 
     fn aggregate(&mut self, a: &Agg) -> Res<Typed> {
@@ -2396,13 +2428,13 @@ pub fn sort_key((expr, t): Typed, o: &OrderItem) -> Res<SortKey> {
     sortable(&t)?;
     Ok(SortKey { expr, class: KeyClass::of(&t), desc: o.desc, nulls_first: o.nulls_first.unwrap_or(!o.desc) })
 }
-fn ordinal(e: &Ex) -> Option<usize> {
+pub fn ordinal(e: &Ex) -> Option<usize> {
     match e {
         Ex::Num(s) => s.parse().ok(),
         _ => None,
     }
 }
-fn has_window(e: &Ex) -> bool {
+pub fn has_window(e: &Ex) -> bool {
     matches!(e, Ex::Agg(a) if a.over.is_some()) || ex_children(e).into_iter().any(has_window)
 }
 pub fn out_col(name: &str, alias: &str, desc: Desc) -> OutCol {
@@ -2422,7 +2454,7 @@ fn col_out(i: &ItemC, c: &Col) -> OutCol {
         owner: i.owner.clone(),
     }
 }
-fn refers_to(b: &Body, n: &str) -> bool {
+pub fn refers_to(b: &Body, n: &str) -> bool {
     fn from(f: &From, n: &str) -> bool {
         match f {
             From::Table { pkg: None, name, .. } => name == n,
@@ -2438,7 +2470,7 @@ fn refers_to(b: &Body, n: &str) -> bool {
     }
 }
 
-fn number(s: &str) -> Res<Typed> {
+pub fn number(s: &str) -> Res<Typed> {
     let c = |v: i128, sc: i8, ty: Ty| Ok((Expr::Const(Value::Int(v, sc)), Desc::scaled(ty, sc).not_null()));
     if let Some(h) = s.strip_prefix("0x").or(s.strip_prefix("0X")) {
         let v = u128::from_str_radix(h, 16).map_err(|_| conv_err(s))?;
@@ -2446,7 +2478,11 @@ fn number(s: &str) -> Res<Typed> {
     }
     if s.contains(['e', 'E']) {
         let f: f64 = s.parse().map_err(|_| conv_err(s))?;
-        return Ok((Expr::Const(Value::Double(f)), d(Ty::Double).not_null()));
+        if f.is_finite() {
+            return Ok((Expr::Const(Value::Double(f)), d(Ty::Double).not_null()));
+        }
+        let x = crate::decimal::Dec::parse(s).ok_or_else(|| conv_err(s))?;
+        return Ok((Expr::Const(Value::Dec(x)), d(Ty::Dec34).not_null()));
     }
     let (i, f) = s.split_once('.').unwrap_or((s, ""));
     match format!("{i}{f}").parse::<i128>() {

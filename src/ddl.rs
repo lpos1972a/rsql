@@ -79,6 +79,7 @@ fn describe(d: &Ddl) -> (String, &'static str, String, &'static str) {
         Ddl::Grant(_) => x("", "", "", "dsql_grant_failed"),
         Ddl::Revoke(_) | Ddl::RevokeAll(_) => x("", "", "", "dsql_revoke_failed"),
         Ddl::Comment { kind: ObjKind::Mapping | ObjKind::GlobalMapping, name, .. } => x("", "MAPPING", name, "dsql_mapping_failed"),
+        Ddl::Comment { name, sub: Some(p), .. } => x("", "", &format!("{name}.{p}"), "dsql_comment_on_failed"),
         Ddl::Comment { name, .. } => x("", "", name, "dsql_comment_on_failed"),
         Ddl::Collation { name, .. } => x("CREATE COLLATION", "COLLATION", name, "dsql_create_collation_failed"),
         Ddl::AlterDatabase(_) => x("", "", "", "dsql_alter_database_failed"),
@@ -1632,7 +1633,23 @@ impl D<'_> {
     }
 
     fn comment(&self, k: ObjKind, n: &str, sub: Option<&str>, t: Option<String>) -> Res<()> {
-        let nf = || gds("dyn_column_does_not_exist").s(sub.unwrap_or(n)).s(n);
+        let nf = || match (k, sub) {
+            (ObjKind::Procedure, Some(p)) => gds("dyn_proc_param_not_found").s(p).s(n),
+            (ObjKind::Function, Some(p)) => gds("dyn_func_param_not_found").s(p).s(n),
+            (_, Some(s)) => gds("dyn_column_does_not_exist").s(s).s(n),
+            (ObjKind::Table, _) => gds("dyn_table_not_found").s(n),
+            (ObjKind::View, _) => gds("dyn_view_not_found").s(n),
+            (ObjKind::Procedure, _) => gds("dyn_proc_not_found").s(n),
+            (ObjKind::Function, _) => gds("dyn_func_not_found").s(n),
+            (ObjKind::Trigger, _) => gds("dyn_trig_not_found").s(n),
+            (ObjKind::Package, _) => gds("dyn_package_not_found").s(n),
+            (ObjKind::Generator, _) => gds("dyn_gen_not_found").s(n),
+            (ObjKind::Role, _) => gds("dyn_role_not_found").s(n),
+            (ObjKind::Exception, _) => gds("dyn_exception_not_found"),
+            (ObjKind::Domain, _) => gds("dyn_domain_not_found"),
+            (ObjKind::Index, _) => gds("dyn_index_not_found"),
+            _ => gds("dyn_column_does_not_exist").s(n).s(n),
+        };
         self.alter(|c| {
             macro_rules! set {
                 ($m:ident) => {

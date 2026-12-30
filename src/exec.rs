@@ -481,12 +481,12 @@ impl Att {
                     self.eval(a, f)?
                 }
             }
-            Expr::Cast(a, d) => {
+            Expr::Cast(a, d) | Expr::Pad(a, d) => {
                 let v = self.eval(a, f)?;
                 cast(&v, d, &self.sess())?
             }
             Expr::FloatText(a, d) => match self.eval(a, f)? {
-                Double(x) => cast(&str_val(fmt_double(x, 8)), d, &self.sess())?,
+                Double(x) => cast(&str_val(fit_double(x, 8, d.text_len() as usize)?), d, &self.sess())?,
                 v => cast(&v, d, &self.sess())?,
             },
             Expr::Elem(a, at) => {

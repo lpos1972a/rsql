@@ -351,6 +351,22 @@ pub fn fmt_double(f: f64, prec: usize) -> String {
     }
     format!("{m}e{}{:02}", if x < 0 { '-' } else { '+' }, x.abs())
 }
+/// Texto que cabe em `n` posições: reduz a precisão como o Firebird, que reserva
+/// uma posição para o sinal e não desce a menos de dois dígitos.
+pub fn fit_double(f: f64, prec: usize, n: usize) -> Res<String> {
+    let mut p = prec;
+    loop {
+        let t = fmt_double(f, p);
+        let len = t.len() + usize::from(!t.starts_with('-'));
+        if len <= n {
+            return Ok(t);
+        }
+        match p.checked_sub(len - n) {
+            Some(q) if q >= 2 => p = q,
+            _ => return Err(overflow()),
+        }
+    }
+}
 
 impl Value {
     pub fn is_null(&self) -> bool {
@@ -558,16 +574,13 @@ pub fn cast(v: &Value, d: &Desc, s: &Sess) -> Res<Value> {
                         fit_text(&t, d, n, pad)?
                     }
                 }
-                Value::Double(f) => {
-                    let n = n as usize;
-                    let mut t = fmt_double(*f, 16);
-                    // Reduz a precisão até caber.
-                    let mut p = 16;
-                    while t.len() > n && p > 1 {
-                        p -= 1;
-                        t = fmt_double(*f, p);
+                Value::Double(f) => fit_text(&fit_double(*f, 16, n as usize)?, d, n, pad)?,
+                Value::Int(..) => {
+                    let t = v.to_text(s);
+                    if t.len() > n as usize {
+                        return Err(conv_err(&t));
                     }
-                    fit_text(&t, d, n as u32, pad)?
+                    fit_text(&t, d, n, pad)?
                 }
                 _ => fit_text(&v.to_text(s), d, n, pad)?,
             }

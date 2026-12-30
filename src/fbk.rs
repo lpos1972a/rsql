@@ -40,6 +40,7 @@ pub(crate) mod rec {
     pub const RELATION_DATA: u8 = 8;
     pub const RELATION_END: u8 = 9;
     pub const END: u8 = 10;
+    pub const VIEW_SOURCE: u8 = 11;
     pub const TRIGGER: u8 = 13;
     pub const PHYSICAL: u8 = 14;
     pub const FUNCTION: u8 = 15;
@@ -66,6 +67,38 @@ pub(crate) mod rec {
 
 fn bad(m: impl std::fmt::Display) -> Error {
     gds("random").s(format!("invalid Firebird backup: {m}"))
+}
+
+/// Linha e coluna da primeira instrução, segundo as informações de depuração do código compilado.
+fn first_line(b: &[u8]) -> Option<(u32, u32)> {
+    let (&[1, v @ 1..=2], mut b) = b.split_at_checked(2)? else { return None };
+    let n = if v == 1 { 2 } else { 4 };
+    let int = |b: &[u8]| b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x));
+    loop {
+        let (&tag, r) = b.split_first()?;
+        // Bytes antes do nome que cada item traz.
+        let skip = match tag {
+            2 => return Some((int(r.get(..n)?), int(r.get(n..2 * n)?))).filter(|p| p.0 > 0 && p.1 > 0),
+            3 | 7 => 2,
+            4 => 3,
+            5 | 6 => 0,
+            8 => n,
+            _ => return None,
+        };
+        let mut end = skip + 1 + usize::from(*r.get(skip)?);
+        if matches!(tag, 5 | 6) {
+            end = end.checked_add(4 + int(r.get(end..end + 4)?) as usize)?;
+        }
+        b = r.get(end..)?;
+    }
+}
+fn start_of(b: &crate::ast::Block) -> Option<(u32, u32)> {
+    b.stmts.first().map(|s| (s.line, s.col)).filter(|s| s.0 > 0)
+}
+/// Origem de um texto cuja instrução em `at` ficava em `to` no comando original.
+fn base(at: (u32, u32), to: (u32, u32)) -> (u32, u32) {
+    let col = if at.0 == 1 { (to.1 + 1).saturating_sub(at.1).max(1) } else { 1 };
+    ((to.0 + 1).saturating_sub(at.0).max(1), col)
 }
 
 /// Atributos cujo valor é um blob, com tamanho de 4 bytes depois do inteiro de costume.
@@ -816,13 +849,22 @@ impl<'a> Restore<'a> {
             }
             r.selectable = !func && x.int(11).map_or(!r.outs.is_empty(), |t| t == 1);
         };
+        let first = first_line(x.get(if func { 16 } else { 13 }).unwrap_or_default());
+        let place = |r: &mut Routine| {
+            let def = first.and_then(|_| crate::parser_ddl::parse_routine(&r.text, func).ok());
+            if let (Some(to), Some(at)) = (first, def.as_ref().and_then(|d| d.body.as_ref()).and_then(start_of)) {
+                (r.line, r.col) = base(at, to);
+            }
+        };
         let d = D { sql: "", a: self.a, c };
         if let Some(p) = x.text(pkg) {
             // O corpo já veio com o pacote.
             let key = format!("{p}.{name}");
             return d.alter(|c| {
                 if let Some(r) = if func { c.functions.get_mut(&key) } else { c.procedures.get_mut(&key) } {
-                    apply(Arc::make_mut(r));
+                    let r = Arc::make_mut(r);
+                    apply(r);
+                    place(r);
                 }
                 Ok(())
             });
@@ -856,7 +898,7 @@ impl<'a> Restore<'a> {
         if let Some(d) = x.definer(definer) {
             sql += if d { " sql security definer" } else { " sql security invoker" };
         }
-        sql += &format!(" as\n{body}");
+        sql += &format!(" as{}{body}", if first.is_some() { ' ' } else { '\n' });
         let def = match crate::parser::parse(&sql) {
             Ok((Stmt::Ddl(v), _)) => match v {
                 Ddl::Procedure { def, .. } | Ddl::Function { def, .. } => def,
@@ -871,6 +913,7 @@ impl<'a> Restore<'a> {
         match (D { sql: &sql, a: self.a, c }).stored_routine(&def, func, x.text(owner)) {
             Ok(mut r) => {
                 apply(&mut r);
+                place(&mut r);
                 d.put_routine(name, r)
             }
             Err(e) => {
@@ -1162,8 +1205,10 @@ impl<'a> Restore<'a> {
             let table = x.text(5);
             let cat = d.cat();
             let owner = table.as_ref().and_then(|t| cat.relations.get(t)).map_or(self.a.user.clone(), |r| r.owner.clone());
+            let at = crate::parser_ddl::parse_trigger_body(&text).ok().as_ref().and_then(start_of);
+            let (line, col) = at.zip(first_line(x.get(14).unwrap_or_default())).map_or((1, 1), |(at, to)| base(at, to));
             let t = Trigger {
-                name: n.clone(), table, events, active: x.n(9) == 0, pos: x.n(6) as i32, text, line: 1, col: 1, owner, definer: x.definer(19), comment: x.text(11).or(x.text(7)),
+                name: n.clone(), table, events, active: x.n(9) == 0, pos: x.n(6) as i32, text, line, col, owner, definer: x.definer(19), comment: x.text(11).or(x.text(7)),
             };
             d.alter(|c| Ok(c.triggers.insert(n, Arc::new(t))))?;
         }

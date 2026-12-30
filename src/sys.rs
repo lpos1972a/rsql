@@ -90,7 +90,7 @@ fn field_row<'a>(name: String, d: &Desc, sys: bool, owner: &str) -> Cols<'a> {
     ]
 }
 
-fn trigger_type(e: &TrigEvents) -> i64 {
+pub fn trigger_type(e: &TrigEvents) -> i64 {
     match e {
         TrigEvents::Dml(before, ev) => {
             // Cada evento ocupa dois bits; o tipo é o valor composto menos um quando BEFORE.
@@ -718,6 +718,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                     put(vec![
                         ("RDB$FUNCTION_NAME", s(&r.name)),
                         ("RDB$ARGUMENT_POSITION", n(i as i32)),
+                        ("RDB$DESCRIPTION", os(&p.comment)),
                         ("RDB$PACKAGE_NAME", os(&r.package)),
                         ("RDB$ARGUMENT_NAME", if i == 0 { Value::Null } else { s(&p.name) }),
                         ("RDB$FIELD_SOURCE", s(param_source(&cat, p, r.id, i))),
@@ -1023,7 +1024,7 @@ fn view_sources(b: &crate::ast::Body, f: &mut dyn FnMut(&str, &str, bool)) {
 }
 
 /// Tipos dos gatilhos internos que aplicam as ações de uma chave estrangeira.
-fn fk_triggers<'a>(on_update: &'a RefAction, on_delete: &'a RefAction) -> impl Iterator<Item = i32> + 'a {
+pub fn fk_triggers<'a>(on_update: &'a RefAction, on_delete: &'a RefAction) -> impl Iterator<Item = i32> + 'a {
     [(on_update, 4), (on_delete, 6)].into_iter().filter(|(a, _)| !matches!(a, RefAction::NoAction)).map(|(_, t)| t)
 }
 

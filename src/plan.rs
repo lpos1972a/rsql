@@ -99,6 +99,8 @@ pub enum Expr {
     Cast(Box<Expr>, Desc),
     /// FLOAT para texto usa 8 dígitos.
     FloatText(Box<Expr>, Desc),
+    /// Forma final do valor (preenchimento de CHAR, escala) que some quando o valor é usado em outra expressão.
+    Pad(Box<Expr>, Desc),
     Recode(Box<Expr>, u8, u8),
     /// Valida NOT NULL e CHECK de domínio em um CAST.
     DomainCheck(Box<Expr>, Arc<DomainCheck>),
@@ -146,7 +148,7 @@ impl PartialEq for Expr {
             (Var(a, b), Var(c, d)) | (Field(a, b), Field(c, d)) => a == c && b == d,
             (DbKey(a), DbKey(b)) | (RecVersion(a), RecVersion(b)) => a == b,
             (Guard(_, a), Guard(_, b)) | (Neg(a), Neg(b)) | (Not(a), Not(b)) | (IsNull(a), IsNull(b)) => a == b,
-            (Cast(a, x), Cast(b, y)) | (FloatText(a, x), FloatText(b, y)) => x == y && a == b,
+            (Cast(a, x), Cast(b, y)) | (FloatText(a, x), FloatText(b, y)) | (Pad(a, x), Pad(b, y)) => x == y && a == b,
             (Recode(a, p, q), Recode(b, r, s)) => p == r && q == s && a == b,
             (Arith(p, a, b, _), Arith(q, c, d, _)) | (ArithDt(p, a, b, _), ArithDt(q, c, d, _)) => p == q && a == c && b == d,
             (Concat(a, b, _), Concat(c, d, _)) | (And(a, b), And(c, d)) | (Or(a, b), Or(c, d)) => a == c && b == d,
@@ -171,7 +173,7 @@ impl Expr {
         use Expr::*;
         match self {
             Const(_) | Param(_) | Var(..) | Field(..) | DbKey(_) | RecVersion(_) | Ctx(_) => {}
-            Guard(_, a) | Cast(a, _) | FloatText(a, _) | Recode(a, ..) | DomainCheck(a, _) | Neg(a) | Not(a) | IsNull(a) => f(a),
+            Guard(_, a) | Cast(a, _) | FloatText(a, _) | Pad(a, _) | Recode(a, ..) | DomainCheck(a, _) | Neg(a) | Not(a) | IsNull(a) => f(a),
             Arith(_, a, b, _) | ArithDt(_, a, b, _) | Concat(a, b, _) | Cmp(_, a, b, _) | And(a, b) | Or(a, b) => {
                 f(a);
                 f(b);

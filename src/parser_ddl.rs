@@ -256,8 +256,10 @@ impl Parser<'_> {
                 x.autonomous = true;
             } else if self.eat_all("WITH COMMON TRANSACTION") {
                 once(std::mem::replace(&mut trans, true), "TRANSACTION")?;
+                x.common = true;
             } else if self.eat_all("WITH CALLER PRIVILEGES") {
                 once(std::mem::replace(&mut privs, true), "CALLER PRIVILEGES")?;
+                x.caller = true;
             } else if self.is("AS") && self.is_at(1, "USER") {
                 self.pos += 2;
                 once(x.user.is_some(), "USER")?;
@@ -583,15 +585,10 @@ impl Parser<'_> {
     }
     /// DEFAULT aceita só literal, variável de contexto ou NULL; não consome `NOT NULL`.
     fn expr_nopred(&mut self) -> Res<Ex> {
-        let save = self.pos;
+        self.default = true;
         let e = self.expr();
-        match e {
-            Ok(e) => Ok(e),
-            Err(e) => {
-                self.pos = save;
-                Err(e)
-            }
-        }
+        self.default = false;
+        e
     }
     fn paren_src(&mut self) -> Res<Src<Ex>> {
         self.expect("(")?;
@@ -1364,7 +1361,7 @@ impl Parser<'_> {
                 if c == '?' {
                     break;
                 }
-                let cols = if self.is("(") { self.ident_list()? } else { vec![] };
+                let cols = if matches!(c, 'U' | 'R') && self.is("(") { self.ident_list()? } else { vec![] };
                 if c == 'A' {
                     g.privs.extend("SIUDR".chars().map(|c| (c, vec![])));
                 } else {

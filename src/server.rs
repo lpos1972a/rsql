@@ -238,8 +238,9 @@ impl Server {
         clean();
         Ok((self.open(to)?, log))
     }
-    /// Grava uma cópia `.fbk` para o Firebird, com o script que a completa ao lado.
-    pub fn export(&self, from: &str, to: &str, meta_only: bool, user: &str) -> Res<String> {
+    /// Grava uma cópia `.fbk` para o Firebird, com o script que a completa ao lado, se for preciso
+    /// ou pedido.
+    pub fn export(&self, from: &str, to: &str, meta_only: bool, script: bool, user: &str) -> Res<String> {
         let p = self.path(to)?;
         let s = crate::fbkout::script_path(&p);
         if p.exists() && !is_ours(&p) && !crate::fbk::is_backup(&p) {
@@ -256,7 +257,7 @@ impl Server {
             Err(gds("obj_in_use").s(to))
         } else {
             let a = Att::new(db.clone(), user, "", charset::UTF8, Client::default(), self.sec.clone());
-            crate::fbkout::backup(&a, &p, meta_only)
+            crate::fbkout::backup(&a, &p, meta_only, script)
         };
         self.release(&db);
         r
@@ -371,6 +372,8 @@ fn clumps(b: &[u8], wide: bool) -> Vec<(u8, Vec<u8>)> {
 }
 /// Opção de backup interna: grava no formato do Firebird.
 const TO_FIREBIRD: u32 = 1 << 31;
+/// `-old_descriptions`: o que precisa de compilação vai todo no script.
+const AS_SCRIPT: u32 = 0x10;
 /// Traduz a linha de comando do gbak para os itens do serviço: arquivo 5, banco 106, opções 108.
 fn gbak_line(b: &[u8]) -> Res<Vec<(u8, Vec<u8>)>> {
     // Argumentos entre bytes 0xFF, separados por espaços.
@@ -395,6 +398,7 @@ fn gbak_line(b: &[u8]) -> Res<Vec<(u8, Vec<u8>)>> {
             s if is(s, "metadata", 1) => flags |= 4,
             // É o padrão do gbak; pedido por escrito, quer dizer uma cópia para o Firebird.
             s if is(s, "transportable", 1) => flags |= TO_FIREBIRD,
+            s if is(s, "old_descriptions", 2) => flags |= AS_SCRIPT,
             s if is(s, "inactive", 1) => flags |= 0x100,
             s if is(s, "skip_data", 2) || is(s, "include_data", 3) => return Err(gds("wish_list").gds("random").s(format!("gbak {a}"))),
             // As demais opções com valor não mudam nada aqui.
@@ -1012,7 +1016,7 @@ impl Conn {
                     let n = v.iter().rev().fold(0i32, |a, x| a << 8 | *x as i32);
                     match t {
                         1 | 2 => sub = n as i16,
-                        4 => from = n as u8,
+                        4 if n != 127 => from = n as u8,
                         _ => {}
                     }
                 }
@@ -1487,7 +1491,8 @@ impl Conn {
             let n = v.iter().rev().fold(0i32, |a, x| a << 8 | *x as i32);
             match t {
                 2 => sub = n as i16,
-                5 => to = n as u8,
+                // 127 é o charset da própria conexão.
+                5 if n != 127 => to = n as u8,
                 _ => {}
             }
         }
@@ -2405,7 +2410,7 @@ impl Conn {
                 let (from, to) = (text(106).unwrap_or_default(), text(if action == 1 { 5 } else { 6 }).unwrap_or_default());
                 if action == 1 && num(108) & TO_FIREBIRD != 0 {
                     let owner = self.srv.sec.server_user(&self.login.method, &self.login.user)?;
-                    let log = self.srv.export(&from, &to, num(108) & 4 != 0, &owner)?;
+                    let log = self.srv.export(&from, &to, num(108) & 4 != 0, num(108) & AS_SCRIPT != 0, &owner)?;
                     if m.contains_key(&107) {
                         self.svc.extend(format!("gbak:readied database {from} for backup\ngbak:creating file {to}\n{log}gbak:closing file, committing, and finishing\n").into_bytes());
                     } else {

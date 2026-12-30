@@ -194,7 +194,6 @@ fn round_trunc(c: &Cx, a: &[Value], trunc: bool) -> Res<Value> {
     match &a[0] {
         Value::Int(v, s) => {
             let s = *s as i32;
-            // Zera os dígitos além de `places`, mantendo a escala do tipo.
             let drop = -s - places;
             let r = if drop <= 0 {
                 *v
@@ -205,8 +204,10 @@ fn round_trunc(c: &Cx, a: &[Value], trunc: bool) -> Res<Value> {
                 let (q, r) = (v / p, v % p);
                 (q + if !trunc && r.abs() >= p - r.abs() { v.signum() } else { 0 }) * p
             };
-            match rescale(r, s as i8, c.desc.scale) {
-                Some(r) => check_int(Some(r), c.desc),
+            // O valor sai só com as casas pedidas; quem o usa como número volta à escala do tipo.
+            let sc = (-places).clamp(s.min(0), 0) as i8;
+            match rescale(r, s as i8, sc) {
+                Some(r) => check_int(Some(r), &Desc { scale: sc, ..*c.desc }),
                 None => Err(overflow()),
             }
         }
@@ -216,6 +217,11 @@ fn round_trunc(c: &Cx, a: &[Value], trunc: bool) -> Res<Value> {
             let p = 10f64.powi(places);
             let y = x * p;
             let r = if trunc { y.trunc() } else { y.round() } / p;
+            let sc = places.clamp(0, 18);
+            let n = r * 10f64.powi(sc);
+            if n.abs() < 9e15 {
+                return Ok(Value::Int(n.round() as i128, -sc as i8));
+            }
             Ok(Value::Double(if r.is_finite() { r } else { x }))
         }
     }

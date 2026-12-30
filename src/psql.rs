@@ -688,6 +688,13 @@ impl Gen<'_, '_> {
                 let (r, ins, _) = self.c.routine(pkg.as_deref(), name, false)?;
                 let args = self.c.args(&ins, args, name, false)?;
                 let into = self.dests(into)?;
+                let outs = match &r {
+                    RoutineRef::Local(n) => self.c.locals[n].1.outs.len(),
+                    RoutineRef::Stored(k) => self.c.cat.procedures.get(k).map_or(0, |p| p.outs.len()),
+                };
+                if outs != into.len() {
+                    return Err(gds("dsql_error").gds("prc_out_param_mismatch").s(name));
+                }
                 self.op(Op::Call(r, args, into));
             }
             s => {

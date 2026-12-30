@@ -13,6 +13,8 @@ pub struct Parser<'a> {
     depth: u32,
     /// Dentro de PSQL (habilita INTO e desabilita `?`).
     pub psql: bool,
+    /// Num valor padrão, COLLATE é da coluna, não da expressão.
+    pub default: bool,
 }
 
 pub fn parse(src: &str) -> Res<(Stmt, usize)> {
@@ -51,7 +53,7 @@ const WINS: &[&str] = &[
 
 impl<'a> Parser<'a> {
     pub fn new(src: &'a str) -> Res<Self> {
-        Ok(Parser { src, toks: lex(src)?, pos: 0, nparams: 0, depth: 0, psql: false })
+        Ok(Parser { src, toks: lex(src)?, pos: 0, nparams: 0, depth: 0, psql: false, default: false })
     }
 
     // ---- primitivas ----
@@ -351,7 +353,7 @@ impl<'a> Parser<'a> {
     }
     fn postfix(&mut self, mut e: Ex) -> Res<Ex> {
         loop {
-            if self.eat("COLLATE") {
+            if !self.default && self.eat("COLLATE") {
                 e = Ex::Collate(Box::new(e), self.ident()?);
             } else if self.is("AT") && self.is_at(1, "LOCAL") {
                 self.pos += 2;
@@ -1174,6 +1176,10 @@ impl<'a> Parser<'a> {
         }
     }
     fn alias(&mut self) -> Res<Option<String>> {
+        // `FOR SELECT ... FROM t AS CURSOR c`
+        if self.psql && self.is("AS") && self.is_at(1, "CURSOR") && self.is_at(3, "DO") {
+            return Ok(None);
+        }
         if self.eat("AS") {
             return Ok(Some(self.ident()?));
         }

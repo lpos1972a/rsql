@@ -62,17 +62,26 @@ rsqld --data DIR --backup loja.fdb /dados/loja.fbk         # com o servidor para
 ```
 
 É o `-t`, escrito por extenso, que pede uma cópia para o Firebird. Sem ele, a cópia é a do próprio RSQL, que é completa e só
-o RSQL restaura. Junto do `.fbk` sai um `.fbk.sql`, porque o Firebird guarda procedures, funções, gatilhos, visões, `CHECK`s,
-valores padrão, colunas calculadas e índices por expressão já compilados, num código que o RSQL não gera. As chaves
-estrangeiras com `CASCADE`, `SET NULL` ou `SET DEFAULT` também vão no script. No Firebird, use os dois, nesta ordem:
+o RSQL restaura. No Firebird, restaure como qualquer outro backup:
 
 ```sh
 gbak -c -user sysdba -password senha /dados/loja.fbk servidor:/dados/loja.fdb
+```
+
+Procedures, funções, pacotes, gatilhos, visões, `CHECK`s, valores padrão, colunas calculadas e índices por expressão já vão
+compilados no código interno do Firebird. O que o RSQL não souber compilar, ou o Firebird não aceitaria, fica fora do `.fbk` e
+vai para um `.fbk.sql` ao lado, com um `gbak: WARNING` que diz o objeto e o motivo. É o caso de textos com `PLAN` ou
+`OPTIMIZE FOR`, elementos de `ARRAY` e `EXCLUDE` em janelas. Se esse arquivo aparecer, rode-o depois da restauração e não use o banco antes disso:
+
+```sh
 isql -ch utf8 -user sysdba -password senha -i /dados/loja.fbk.sql servidor:/dados/loja.fdb
 ```
 
-Até o script rodar, o banco tem os dados, mas não essas regras; não o use antes disso. As visões e rotinas passam a pertencer
-a quem roda o script.
+Se o Firebird recusar o `.fbk`, refaça a cópia em duas etapas, com `gbak -b -t -ol` ou `rsqld --backup ... --script`: nenhum código
+compilado vai no arquivo, e tudo isso passa para o script. Nesse modo, as visões e rotinas passam a pertencer a quem roda o script.
+
+O resultado foi conferido com o Firebird 5.0.4. Não são levados os privilégios de sistema dos papéis, o tamanho de segmento dos
+blobs e a marca `NUMERIC-SORT` das collations, e os números dos gatilhos `CHECK_n` podem mudar.
 
 ## O que funciona
 
@@ -92,7 +101,6 @@ a quem roda o script.
 ## O que ainda falta
 
 - **Arquivos do Firebird.** O RSQL restaura e grava `.fbk`, mas não abre `.fdb` do Firebird; tem formato próprio.
-  O `.fbk` que ele grava precisa de um script SQL para ficar completo (veja acima).
 - **Transações maiores que a memória.** O banco pode ser maior que a memória, mas o que uma transação alterou fica em RAM
   até o commit. Passado o limite de `--tx-memory`, a instrução falha com erro. Também ficam em RAM os grupos de `GROUP BY`,
   as funções de janela, o índice das junções por hash e as tabelas temporárias.
@@ -111,6 +119,8 @@ Diferenças de comportamento conhecidas:
 - `PLAN` escrito na consulta é aceito, mas o otimizador escolhe o plano.
 - Não há o erro "object in use" em DDL: a alteração é feita, e as outras conexões a veem após o commit.
 - `SNAPSHOT TABLE STABILITY` se comporta como `SNAPSHOT`.
+- Depois de um `WHEN` específico, o Firebird 5.0.4 também executa um `WHEN ANY` que venha a seguir no mesmo bloco. O RSQL executa só o primeiro que serve.
+- Quando um erro é relançado com `EXCEPTION;`, a pilha "At procedure" do RSQL traz só o ponto de origem; a do Firebird repete as linhas do relançamento.
 - Não há o limite de 64 KB por registro na criação de tabelas.
 - `REVOKE` de um privilégio inexistente não gera aviso.
 - Só o SYSDBA e administradores criam bancos.
@@ -161,9 +171,9 @@ Resultados desta versão:
 
 | Verificação | Resultado |
 |---|---|
-| Saída do isql contra o Firebird 5.0.4 (6.050 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
-| Conteúdo e comportamento de 6 backups do Firebird 5.0.4 restaurados (1.986 linhas) | nenhuma diferença |
-| Dois bancos gravados pelo RSQL e restaurados pelo Firebird 5.0.4 (662 linhas) | nenhuma diferença, fora a numeração dos gatilhos `CHECK_n` |
+| Saída do isql contra o Firebird 5.0.4 (6.057 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
+| Conteúdo e comportamento de 7 backups do Firebird 5.0.4 restaurados (2.359 linhas) | nenhuma diferença |
+| Três bancos gravados pelo RSQL e restaurados pelo Firebird 5.0.4, sem script e em duas etapas (1.035 linhas cada) | nenhuma diferença, fora a numeração dos gatilhos `CHECK_n` |
 | Chaves, dados cifrados e assinaturas trocados com o Firebird 5.0.4 | 2.010 comparações, nenhuma diferença |
 | Testes do driver Python `firebirdsql` 1.5.2 | todos passam (2 são pulados pelo próprio driver) |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |
@@ -185,6 +195,7 @@ Resultados desta versão:
 | `external` | cliente de rede e conexões de `EXECUTE STATEMENT ... ON EXTERNAL` |
 | `extfile` | tabelas externas: formato do registro e acesso aos arquivos |
 | `fbk`, `fbkout` | leitura e gravação dos backups `.fbk` do Firebird |
+| `blrgen`, `fbkcode` | geração do código compilado do Firebird (BLR) e escolha do que vai nele ou no script |
 | `server`, `wire`, `srp`, `blr`, `events`, `sec` | rede, autenticação, eventos e usuários |
 
 Os dados derivados do Firebird e suas licenças estão descritos em [NOTICE.md](NOTICE.md).

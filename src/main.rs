@@ -24,7 +24,9 @@ Uso: rsqld [opções]
   --trace               mostra cada pacote recebido, para diagnóstico (inclui valores de parâmetros)
   --set-password        define a senha do SYSDBA, lida de RSQL_PASSWORD, e sai
   --restore FBK BANCO   cria um banco a partir de uma cópia do gbak do Firebird, sem abrir a porta, e sai
-  --backup BANCO FBK    grava uma cópia para o gbak do Firebird, mais FBK.sql com o que rodar depois, e sai
+  --backup BANCO FBK    grava uma cópia para o gbak do Firebird e sai; o que não couber nela vai em
+                        FBK.sql, para rodar depois de restaurar
+  --script              com --backup, põe visões, rotinas, gatilhos e expressões sempre em FBK.sql
   --help                mostra esta ajuda
 
 Na primeira execução a senha do SYSDBA vem da variável RSQL_PASSWORD. Sem ela, uma
@@ -43,6 +45,7 @@ fn main() {
     let mut no_mapping = false;
     let mut restore: Option<(String, String)> = None;
     let mut backup: Option<(String, String)> = None;
+    let mut script = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| fail(format!("falta o valor de {a}")));
@@ -66,6 +69,7 @@ fn main() {
             "--trace" => trace = true,
             "--set-password" => set = true,
             "--backup" => backup = Some((val(), val())),
+            "--script" => script = true,
             "--restore" => restore = Some((val(), val())),
             "--help" | "-h" => {
                 print!("{HELP}");
@@ -112,7 +116,7 @@ fn main() {
     let abs = |p: &str| std::path::absolute(p).unwrap_or_else(|e| fail(format!("{p}: {e}"))).display().to_string();
     if let Some((from, to)) = backup {
         let srv = Server::new(Config { data_dir: data, restrict: false, external, sync, require_crypt: crypt, trace }, sec);
-        match srv.export(&from, &abs(&to), false, "SYSDBA") {
+        match srv.export(&from, &abs(&to), false, script, "SYSDBA") {
             Ok(log) => print!("{log}"),
             Err(e) => fail(e.message()),
         }

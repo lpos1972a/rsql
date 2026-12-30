@@ -1,0 +1,373 @@
+
+          ID NOME                          TAM      CRIADO                 DOBRO MARCA
+============ ==================== ============ =========== ===================== ==========
+           1 Ana                             3 2026-12-30                      6 a
+           2 Beto                            6 2026-12-30                     12 a
+          10 Caio                            1 2026-12-30                      2 a
+
+
+          ID        VALOR
+============ ============
+           1        10.00
+           2        20.50
+           3       600.00
+
+
+          ID NOME                          TAM
+============ ==================== ============
+           1 Ana                             3
+           2 Beto                            6
+          10 Caio                            1
+
+
+      PAI_ID                 TOTAL                   QTD
+============ ===================== =====================
+           1                 30.50                     2
+           2                600.00                     1
+
+
+          ID NOME                                 TOTAL
+============ ==================== =====================
+           1 Ana                                  30.50
+           2 Beto                                600.00
+          10 Caio                                <null>
+
+
+           I                     Q
+============ =====================
+           1                     1
+           2                     4
+           3                     9
+           4                    16
+           5                    25
+
+
+          ID        NIVEL
+============ ============
+           1            0
+           1            1
+           1            2
+           2            1
+           2            2
+           3            2
+
+
+          ID        VALOR                    RN                 MOVEL          ANT                    RK
+============ ============ ===================== ===================== ============ =====================
+           1        10.00                     3                 10.00         0.00                     1
+           2        20.50                     2                 30.50        10.00                     2
+           3       600.00                     1                600.00        20.50                     1
+
+
+          ID TIPO
+============ ======
+           1 filho
+           2 filho
+           3 filho
+           1 neto
+           2 neto
+           1 pai
+           2 pai
+          10 pai
+
+
+          ID        MAIOR TEM
+============ ============ ======
+           1        20.50 sim
+           2       600.00 sim
+          10       <null> nao
+
+
+          ID            V
+============ ============
+           1        20.50
+           2       600.00
+          10       <null>
+
+
+         C 1
+============
+           5
+
+
+     F_DOBRO                 F_FAT F_TXT                                    F_TXT
+============ ===================== ======================================== ========================================
+           8               3628800 ababab                                   abab
+
+
+           N                  QUAD
+============ =====================
+           2                     4
+           3                     9
+           4                    16
+           5                    25
+
+
+           N                  QUAD
+============ =====================
+           2                     4
+           3                     9
+
+
+          ID NOME                                  SOMA
+============ ==================== =====================
+           1 Ana                                  30.50
+           2 Beto                                600.00
+          10 Caio                                <null>
+
+
+           A            B C
+============ ============ ====================
+          10            2 Caio
+           1            4 Ana
+           2            7 Beto
+           0            7 Beto
+
+
+          ID          TAM
+============ ============
+           1            3
+           2            7
+          10            1
+
+
+                COUNT
+=====================
+                    0
+
+
+R
+====================================================================================================
+<null>
+
+
+          ID NOME                          TAM
+============ ==================== ============
+           1 um                              3
+           2 Beto                            7
+          10 Caio                            1
+          50 novo                            1
+
+
+R
+====================================================================================================
+<null>
+
+
+          ID NOME                          TAM
+============ ==================== ============
+           1 um                              2
+           2 Beto                            3
+          10 Caio                            1
+          50 novo                            1
+
+
+R
+====================================================================================================
+<null>
+
+
+          ID NOME                          TAM
+============ ==================== ============
+           1 um                              2
+           2 Beto                            3
+          10 Caio                            1
+
+
+R
+====================================================================================================
+Beto/xBeto/2
+
+
+R
+====================================================================================================
+60<nulo>sessenta
+60sessentaoutro
+
+
+           K M
+============ ========================================================================================================================================================================================================
+           1 ex_a -836 exception 1
+EX_A
+mensagem fixa
+At procedure 'P_ERROS' line: 3, col: 19
+           2 EX_P -836
+Statement failed, SQLSTATE = HY000
+exception 2
+-EX_P
+-valor 2 fora de faixa
+At procedure 'P_ERROS' line: 4, col: 19
+At procedure 'P_ERROS' line: 17, col: 114
+
+
+           R T
+============ ==============================
+           2 conta
+           4 conta
+           6 conta
+         103 soma
+           7 soma
+
+
+           A B
+============ ====================
+           2 xBeto
+          10 Caio
+          60 outro
+           2 contagem
+          60 maximo
+
+
+           I            J
+============ ============
+           1            1
+           1            3
+          -1            1
+
+
+           N S
+============ ========================================================================================================================================================================================================
+           1 2024-3-11 74
+           2 2024-03-10 10:20:30.0000
+           3 abcxxAÇÃOção352bcdaZZef
+           4 ok  quinzeacsimilarlike
+           5 1.5022.57280071201.000000000000000
+           6 AbANANaabcbaTRUETRUEFALSETRUETRUE
+
+
+R
+====================
+70:8
+
+
+R
+====================
+10:2
+
+
+        SOMA
+============
+           3
+
+Statement failed, SQLSTATE = 42000
+Function DENTRO is private to package PCT
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint  on view or table V_PAI
+At trigger 'CHECK_8'
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint  on view or table V_PAI
+At trigger 'CHECK_7'
+Statement failed, SQLSTATE = 23000
+validation error for column "PAI"."TAM", value "0"
+Statement failed, SQLSTATE = 23000
+validation error for column "PAI"."MARCA", value "z"
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint CK_VALOR on view or table FILHO
+At trigger 'CHECK_3'
+Statement failed, SQLSTATE = 23000
+attempt to store duplicate value (visible to active transactions) in unique index "IX_PARCIAL"
+-Problematic key value is ("VALOR" = 600.00)
+
+          ID       PAI_ID
+============ ============
+           1            1
+           2            1
+           3            5
+
+
+          ID       PAI_ID
+============ ============
+           1            1
+           2            1
+           3            1
+
+
+           A            B
+============ ============
+      <null>            1
+
+
+          ID NOME                          TAM                 DOBRO MARCA
+============ ==================== ============ ===================== ==========
+           1 um                              2                     4 a
+          10 Caio                            1                     2 a
+          60 outro                           1                     2 a
+          70 cabe                           30                    60 a
+          71 pela visao                      1                     2 a
+          72 <null>                          1                     2 a
+
+
+TXT
+========================================================================================================================================================================================================
+Ana->um
+Beto->xBeto
+sessenta->outro
+apagado 2 SYSDBA
+
+
+           X
+============
+           1
+
+Statement failed, SQLSTATE = HY000
+exception 2
+-EX_P
+-valor 1 fora de 2
+At block line: 1, col: 24
+
+M
+========================================================================================================================================================================================================
+sem erro
+
+
+M
+========================================================================================================================================================================================================
+EX_P -836
+
+
+/* Grant permissions for this database */
+GRANT SELECT, UPDATE (NOME) ON PAI TO PROCEDURE P_DADOS
+GRANT SELECT ON V_PAI TO PUBLIC
+GRANT EXECUTE ON PROCEDURE P_LISTA TO USER ANA WITH GRANT OPTION
+GRANT EXECUTE ON PACKAGE PCT TO USER ANA
+COMMENT ON VIEW         V_PAI IS só os pequenos;
+COMMENT ON    COLUMN    V_PAI.NOME IS nome do pai;
+COMMENT ON PROCEDURE    P_LISTA IS lista;
+COMMENT ON    PROCEDURE PARAMETER P_LISTA.ATE IS limite;
+COMMENT ON TRIGGER      T_PAI IS gatilho;
+COMMENT ON FUNCTION     F_DOBRO IS dobro;
+COMMENT ON    FUNCTION PARAMETER F_DOBRO.N IS numero;
+COMMENT ON PACKAGE      PCT IS pacote;
+COMMENT ON PACKAGE      PCT IS pacote;
+
+RDB$PROCEDURE_NAME                                              RDB$PROCEDURE_TYPE RDB$VALID_BLR RDB$PRIVATE_FLAG
+=============================================================== ================== ============= ================
+P_ATUAL                                                                          2             1           <null>
+P_CURSOR                                                                         1             1           <null>
+P_DADOS                                                                          1             1           <null>
+P_DINAMICO                                                                       1             1           <null>
+P_ERROS                                                                          1             1           <null>
+P_EXPR                                                                           1             1           <null>
+P_LACOS                                                                          1             1           <null>
+P_LISTA                                                                          1             1           <null>
+P_MESCLA                                                                         1             1           <null>
+P_SUB                                                                            1             1           <null>
+MOSTRA                                                                           1             1                0
+
+
+RDB$FUNCTION_NAME                                               RDB$DETERMINISTIC_FLAG RDB$VALID_BLR RDB$PRIVATE_FLAG
+=============================================================== ====================== ============= ================
+F_DOBRO                                                                              1             1           <null>
+F_FAT                                                                                0             1           <null>
+F_TXT                                                                                0             1           <null>
+DENTRO                                                                               0             1                1
+SOMA                                                                                 0             1                0
+
+
+RDB$TRIGGER_NAME                                                     RDB$TRIGGER_TYPE RDB$TRIGGER_INACTIVE RDB$VALID_BLR
+=============================================================== ===================== ==================== =============
+T_FILHO                                                                             6                    0             1
+T_INATIVO                                                                           1                    1             1
+T_PAI                                                                              17                    0             1
+T_VISAO                                                                             1                    0             1
+

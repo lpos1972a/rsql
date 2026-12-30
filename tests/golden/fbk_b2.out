@@ -522,7 +522,7 @@ violation of FOREIGN KEY constraint "FK1" on table "T"
 -Problematic key value is ("PID" = 999)
 Statement failed, SQLSTATE = 23000
 Operation violates CHECK constraint CK1 on view or table T
--At trigger 'CHECK_3'
+At trigger 'CHECK_3'
 Statement failed, SQLSTATE = 23000
 violation of PRIMARY or UNIQUE KEY constraint "UQS" on table "T"
 -Problematic key value is ("S" = 100, "I" = 1)

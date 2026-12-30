@@ -461,6 +461,9 @@ pub struct ExecStmt {
     pub params: Vec<Ex>,
     pub into: Vec<Ex>,
     pub autonomous: bool,
+    /// `WITH COMMON TRANSACTION` e `WITH CALLER PRIVILEGES`.
+    pub common: bool,
+    pub caller: bool,
     pub external: Option<Box<Ex>>,
     pub user: Option<Box<Ex>>,
     pub password: Option<Box<Ex>>,

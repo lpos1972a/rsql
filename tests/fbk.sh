@@ -9,12 +9,12 @@ host=${1:-127.0.0.1/3050}; dir=${2:-/tmp}
 : "${ISC_PASSWORD:?defina ISC_PASSWORD com a senha do SYSDBA}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 rc=0
-for f in b2 b2-nt b2-zip b4 b4-nt b4-zip; do
+for f in b2 b2-nt b2-zip b4 b4-nt b4-zip b5; do
   db="$dir/fbk_$f.fdb"; t=${f%%-*}
   "${GBAK:-gbak}" -rep -user sysdba -se "$host:service_mgr" "${FBK:-$PWD/fbk}/$f.fbk" "$db" 2>&1 | grep ERROR
   { cat "fbk/$t.test"; echo "commit; drop database;"; } > "$tmp/$f.sql"
   "${ISQL:-isql}" -q -ch utf8 -user sysdba "$host:$db" -i "$tmp/$f.sql" 2>&1 |
-    sed -E 's/ +[0-9a-f]+:[0-9a-f]+ ?$/ BLOB/; s/ *$//; /^After line /d' > "$tmp/$f.out"
+    sed -E 's/ +[0-9a-f]+:[0-9a-f]+ ?$/ BLOB/; s/ *$//; s/^-(At [a-z]+ )/\1/; /^After line /d' > "$tmp/$f.out"
   [ -n "$GRAVAR" ] && [ "$f" = "$t" ] && cp "$tmp/$f.out" "golden/fbk_$t.out"
   n=$(diff "golden/fbk_$t.out" "$tmp/$f.out" | tee "$tmp/$f.diff" | grep -c '^[<>]')
   echo "$f: $n linhas diferentes de $(wc -l < "golden/fbk_$t.out")"
