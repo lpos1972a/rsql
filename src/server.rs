@@ -190,47 +190,64 @@ impl Server {
         m.insert(p, Open { db: db.clone(), atts: 1, _lock: lock });
         Ok(db)
     }
-    /// Cria um banco a partir de uma cópia feita pelo serviço de backup.
-    fn restore(&self, from: &str, to: &str, replace: bool) -> Res<Arc<Db>> {
+    /// Cria um banco a partir de uma cópia feita pelo serviço de backup ou de um `.fbk` do Firebird.
+    /// Neste caso `owner` será o dono, e as mensagens da conversão vêm junto.
+    pub fn restore(&self, from: &str, to: &str, o: &RestoreOpts, owner: &str) -> Res<(Arc<Db>, String)> {
         let (src, dst) = (self.path(from)?, self.path(to)?);
-        if !is_ours(&src) {
-            return Err(gds("random").s(format!("{from} is not an RSQL backup")));
+        std::fs::File::open(&src).map_err(|e| gds("io_error").s("open").s(from).gds("io_open_err").gds("random").s(e.to_string()))?;
+        let fbk = crate::fbk::is_backup(&src);
+        if !fbk && !is_ours(&src) {
+            return Err(gds("random").s(format!("{from} is not an RSQL or Firebird backup")));
         }
         if src == dst {
             return Err(gds("obj_in_use").s(to));
         }
+        let free = |m: &HashMap<PathBuf, Open>| -> Res<()> {
+            if !dst.exists() {
+                return Ok(());
+            }
+            if !o.replace {
+                return Err(gds("random").s(format!("database {to} already exists.  To replace it, use the -REP switch")));
+            }
+            if m.get(&dst).is_some_and(|o| o.atts > 0) {
+                return Err(gds("obj_in_use").s(to));
+            }
+            if is_ours(&dst) { Ok(()) } else { Err(gds("bad_db_format").s(to)) }
+        };
+        free(&lock(&self.dbs))?;
+        // O banco é montado à parte, para que uma cópia ruim não destrua o atual.
+        let mut tmp = dst.clone().into_os_string();
+        tmp.push(".restore");
+        let tmp = PathBuf::from(tmp);
+        let _own = own(&tmp)?;
+        let clean = || {
+            Db::remove_logs(&tmp);
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(lock_path(&tmp));
+        };
+        clean();
+        let made = if fbk { self.convert(&src, &tmp, o, owner) } else { copy(&src, &tmp).map(|()| String::new()) };
+        let log = made.inspect_err(|_| clean())?;
         {
             let mut m = lock(&self.dbs);
-            if dst.exists() {
-                if !replace {
-                    return Err(gds("random").s(format!("database {to} already exists.  To replace it, use the -REP switch")));
-                }
-                if m.get(&dst).is_some_and(|o| o.atts > 0) {
-                    return Err(gds("obj_in_use").s(to));
-                }
-                if !is_ours(&dst) {
-                    return Err(gds("bad_db_format").s(to));
-                }
-            }
-            // A cópia é aberta à parte, para que uma cópia ruim não destrua o banco atual.
-            let mut tmp = dst.clone().into_os_string();
-            tmp.push(".restore");
-            let tmp = PathBuf::from(tmp);
-            std::fs::copy(&src, &tmp)?;
-            let r = Db::open(&tmp, false, make_key).map(|db| db.shutdown());
-            // Uma cópia no formato antigo é convertida, e o original dela não interessa.
-            let mut old = tmp.clone().into_os_string();
-            old.push(".v1");
-            let _ = std::fs::remove_file(old);
-            if let Err(e) = r {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(e);
-            }
+            free(&m).inspect_err(|_| clean())?;
             m.remove(&dst);
             Db::remove_logs(&dst);
             std::fs::rename(&tmp, &dst)?;
         }
-        self.open(to)
+        clean();
+        Ok((self.open(to)?, log))
+    }
+    fn convert(&self, src: &Path, tmp: &Path, o: &RestoreOpts, owner: &str) -> Res<String> {
+        // Se cair no meio, o arquivo incompleto é descartado; não é preciso esperar o disco a cada commit.
+        let db = Db::create(tmp, charset::NONE, owner, false)?;
+        let a = Att::new(db.clone(), owner, "", charset::UTF8, Client::default(), self.sec.clone());
+        let r = crate::fbk::restore(&a, src, o.meta_only, o.idle_indexes);
+        let r = r.and_then(|(log, _)| db.checkpoint().map(|()| log));
+        db.shutdown();
+        let log = r?;
+        std::fs::File::open(tmp)?.sync_all()?;
+        Ok(log)
     }
     fn release(&self, db: &Arc<Db>) {
         let mut m = lock(&self.dbs);
@@ -255,6 +272,22 @@ impl Server {
         let _ = std::fs::remove_file(lock_path(&db.path));
         Ok(())
     }
+}
+#[derive(Default)]
+pub struct RestoreOpts {
+    pub replace: bool,
+    pub meta_only: bool,
+    pub idle_indexes: bool,
+}
+/// Copia um backup do RSQL e confere se abre.
+fn copy(src: &Path, tmp: &Path) -> Res<()> {
+    std::fs::copy(src, tmp)?;
+    let r = Db::open(tmp, false, make_key).map(|db| db.shutdown());
+    // Uma cópia no formato antigo é convertida, e o original dela não interessa.
+    let mut old = tmp.to_path_buf().into_os_string();
+    old.push(".v1");
+    let _ = std::fs::remove_file(old);
+    r
 }
 fn lock_path(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
@@ -312,6 +345,45 @@ fn clumps(b: &[u8], wide: bool) -> Vec<(u8, Vec<u8>)> {
         i += h + n;
     }
     v
+}
+/// Traduz a linha de comando do gbak para os itens do serviço: arquivo 5, banco 106, opções 108.
+fn gbak_line(b: &[u8]) -> Res<Vec<(u8, Vec<u8>)>> {
+    // Argumentos entre bytes 0xFF, separados por espaços.
+    let args: Vec<String> = b.split(|c| *c == 0xFF).map(|a| String::from_utf8_lossy(a).to_string()).filter(|a| !a.trim().is_empty()).collect();
+    let is = |a: &str, full: &str, min: usize| a.len() >= min && full.starts_with(a);
+    let (mut files, mut flags, mut restore) = (vec![], 0u32, false);
+    let mut it = args.into_iter().peekable();
+    while let Some(a) = it.next() {
+        let Some(s) = a.strip_prefix('-').map(str::to_ascii_lowercase) else {
+            files.push(a);
+            continue;
+        };
+        match s.as_str() {
+            s if is(s, "replace_database", 3) => (flags, restore) = (flags | 0x1000, true),
+            s if is(s, "recreate_database", 1) => {
+                restore = true;
+                if it.next_if(|n| is(&n.to_ascii_lowercase(), "overwrite", 1)).is_some() {
+                    flags |= 0x1000;
+                }
+            }
+            s if is(s, "create_database", 1) => restore = true,
+            s if is(s, "metadata", 1) => flags |= 4,
+            s if is(s, "inactive", 1) => flags |= 0x100,
+            s if is(s, "skip_data", 2) || is(s, "include_data", 3) => return Err(gds("wish_list").gds("random").s(format!("gbak {a}"))),
+            // As demais opções com valor não mudam nada aqui.
+            s if is(s, "page_size", 1) || is(s, "buffers", 2) || is(s, "fix_fss_data", 9) || is(s, "fix_fss_metadata", 9) || is(s, "parallel", 3) || is(s, "mode", 2)
+                || is(s, "factor", 2) || is(s, "statistics", 2) || is(s, "y", 1) || is(s, "role", 2) || is(s, "replica", 4) => {
+                it.next();
+            }
+            _ => {}
+        }
+    }
+    let [from, to] = &files[..] else { return Err(gds("random").s("gbak with one input and one output file is expected")) };
+    let (file, db) = if restore { (from, to) } else { (to, from) };
+    if matches!(file.as_str(), "stdin" | "stdout") {
+        return Err(gds("wish_list").gds("random").s(format!("gbak with {file}")));
+    }
+    Ok(vec![(5, file.clone().into_bytes()), (106, db.clone().into_bytes()), (108, flags.to_le_bytes().to_vec())])
 }
 fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).trim_end_matches('\0').to_string()
@@ -567,6 +639,8 @@ struct Conn {
     ids: HashMap<u64, Arc<Blob>>,
     aux: Arc<Mutex<Option<TcpStream>>>,
     svc: VecDeque<u8>,
+    /// Linha de comando do utilitário que abriu o serviço.
+    line: Vec<u8>,
     /// Requisições BLR compiladas e o que cada uma ainda tem a entregar.
     requests: HashMap<u32, (crate::blr::Request, Arc<Prepared>, u32, Option<Cursor>)>,
     formats: crate::wire::Requests,
@@ -605,7 +679,7 @@ fn serve_client(srv: &Arc<Server>, login: Login, r: In, w: Sender, sock: TcpStre
     })?;
     let mut c = Conn {
         srv: srv.clone(), att: None, login, w: Arc::new(Mutex::new(w)), sock, o: Out::default(), next: 1, last_stmt: 0, last_blob: 0, txs: HashMap::new(), stmts: HashMap::new(),
-        blobs: HashMap::new(), ids: HashMap::new(), aux: Arc::default(), svc: VecDeque::new(), requests: HashMap::new(), formats,
+        blobs: HashMap::new(), ids: HashMap::new(), aux: Arc::default(), svc: VecDeque::new(), line: vec![], requests: HashMap::new(), formats,
     };
     let r = loop {
         let idle = c.att.as_ref().map_or(0, |a| a.idle_timeout.get());
@@ -1097,7 +1171,9 @@ impl Conn {
             }
             Packet::BatchBpb | Packet::Sync => ok(0),
             Packet::ServiceAttach { spb } => {
-                let _ = spb;
+                // O gbak e afins mandam aqui a linha de comando; ServiceStart só diz a ação.
+                let wide = spb.first() == Some(&3);
+                self.line = clumps(spb.get(if wide { 1 } else { 2 }..).unwrap_or(&[]), wide).into_iter().find(|c| c.0 == 105).map(|c| c.1).unwrap_or_default();
                 ok(self.handle())
             }
             Packet::ServiceDetach => ok(0),
@@ -2242,6 +2318,9 @@ impl Conn {
             m.insert(t, spb.get(from..from + n).unwrap_or(&[]).to_vec());
             i = from + n;
         }
+        if matches!(action, 1 | 2) && !m.contains_key(&106) {
+            m.extend(gbak_line(&self.line)?);
+        }
         let text = |t: u8| m.get(&t).map(|v| lossy(v));
         let num = |t: u8| m.get(&t).map_or(0, |v| v.iter().rev().fold(0u32, |a, x| a << 8 | *x as u32));
         let need_admin = || {
@@ -2316,13 +2395,19 @@ impl Conn {
             2 | 21 => {
                 need_admin()?;
                 let (from, to) = (text(if action == 2 { 5 } else { 6 }).unwrap_or_default(), text(106).unwrap_or_default());
-                let db = self.srv.restore(&from, &to, num(108) & 0x1000 != 0)?;
+                let f = num(108);
+                let opts = RestoreOpts { replace: f & 0x1000 != 0, meta_only: f & 4 != 0, idle_indexes: f & 0x100 != 0 };
+                let owner = self.srv.sec.server_user(&self.login.method, &self.login.user)?;
+                let (db, log) = self.srv.restore(&from, &to, &opts, &owner)?;
                 let mut o = format!("gbak:opened file {from}\ngbak:created database {to}\n");
-                o += &report("restoring", &db.catalog());
+                o += &if log.is_empty() { report("restoring", &db.catalog()) } else { log.clone() };
                 o += "gbak:finishing, closing, and going home\n";
                 self.srv.release(&db);
                 if m.contains_key(&107) {
                     self.svc.extend(o.into_bytes());
+                } else {
+                    // Os avisos aparecem sempre.
+                    log.lines().filter(|l| l.contains(" WARNING:")).for_each(|l| self.svc.extend(format!("{l}\n").into_bytes()));
                 }
                 Ok(())
             }

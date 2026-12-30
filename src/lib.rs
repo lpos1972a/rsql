@@ -18,6 +18,7 @@ pub mod events;
 pub mod exec;
 pub mod external;
 pub mod extfile;
+pub mod fbk;
 pub mod funcs;
 pub mod lexer;
 pub mod mapping;

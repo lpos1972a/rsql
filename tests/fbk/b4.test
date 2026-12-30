@@ -1,0 +1,9 @@
+set list on; set blob all;
+select 'A1' from rdb$database;
+select * from "A1";
+select 'TDCOL' from rdb$database;
+select * from "TDCOL";
+select 'USAF' from rdb$database;
+select * from "USAF";
+select 'VV' from rdb$database;
+select * from "VV";

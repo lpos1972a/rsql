@@ -357,10 +357,12 @@ impl<'a> Compiler<'a> {
                 x
             }
             TypeSpec::Blob(sub, cs) => Desc { cs: if *sub == 1 { cs_of(cs)? } else { 0 }, ..d(Ty::Blob(*sub)) },
-            TypeSpec::Domain(n) => {
+            TypeSpec::Domain(n) | TypeSpec::TypeOf(n) => {
                 let dm = self.cat.domains.get(n).ok_or_else(|| gds("dsql_error").gds("sqlerr").n(-607).gds("dsql_command_err").gds("dsql_domain_not_found").s(n))?;
-                dom = Some(n.clone());
-                nn |= dm.not_null;
+                if let TypeSpec::Domain(_) = t.spec {
+                    dom = Some(n.clone());
+                    nn |= dm.not_null;
+                }
                 dm.desc
             }
             TypeSpec::ColumnOf(tb, c) => {

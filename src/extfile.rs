@@ -31,7 +31,7 @@ pub struct Layout {
     width: usize,
 }
 /// Tamanho em memória e alinhamento.
-fn size(d: &Desc) -> (usize, usize) {
+pub(crate) fn size(d: &Desc) -> (usize, usize) {
     match d.ty {
         Ty::Text(_) => (d.byte_len() as usize, 1),
         Ty::Varying(_) => (d.byte_len() as usize + 2, 2),
@@ -151,7 +151,7 @@ pub fn native(d: &Desc, v: &Value) -> Vec<u8> {
     b
 }
 /// Lê um valor. O arquivo não guarda nulos.
-fn get(b: &[u8], d: &Desc) -> Res<Value> {
+pub(crate) fn get(b: &[u8], d: &Desc) -> Res<Value> {
     fn a<const N: usize>(b: &[u8], at: usize) -> [u8; N] {
         std::array::from_fn(|i| b[at + i])
     }

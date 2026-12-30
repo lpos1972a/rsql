@@ -741,7 +741,8 @@ pub fn pjw(b: &[u8]) -> i64 {
         h = (h << 4).wrapping_add(x as i64);
         let n = h & (0xF000_0000_0000_0000u64 as i64);
         if n != 0 {
-            h ^= ((n as u64) >> 56) as i64;
+            // Como no Firebird, o deslocamento leva o sinal.
+            h ^= n >> 56;
         }
         h &= !n;
     }

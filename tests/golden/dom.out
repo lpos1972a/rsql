@@ -1,0 +1,132 @@
+
+S                    V 
+========= ============ 
+abc                  7 
+abc                  7 
+
+
+S         S2        S3                   N 
+========= ========= ========= ============ 
+abc       <null>    <null>               7 
+abc-      <null>    q                    7 
+
+
+F1        
+========= 
+7         
+
+
+S         
+========= 
+abc       
+
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint CK on view or table C
+-At trigger 'CHECK_1'
+After line 14 in file /tmp/dom.sql
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint CK3 on view or table C3
+-At trigger 'CHECK_3'
+After line 17 in file /tmp/dom.sql
+Statement failed, SQLSTATE = 23000
+validation error for column "C3"."A", value "-1"
+After line 18 in file /tmp/dom.sql
+Statement failed, SQLSTATE = 23000
+validation error for column "C3"."C", value "*** null ***"
+After line 19 in file /tmp/dom.sql
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint CK3 on view or table C3
+-At trigger 'CHECK_4'
+After line 22 in file /tmp/dom.sql
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint CK3 on view or table C3
+-At trigger 'CHECK_3'
+After line 27 in file /tmp/dom.sql
+
+RDB$PARAMETER_NAME                                              RDB$NULL_FLAG RDB$PARAMETER_MECHANISM RDB$RELATION_NAME                                               RDB$FIELD_NAME                                                  
+=============================================================== ============= ======================= =============================================================== =============================================================== 
+A                                                                      <null>                       1 <null>                                                          <null>                                                          
+B                                                                      <null>                       1 Q1                                                              A                                                               
+C                                                                      <null>                       0 <null>                                                          <null>                                                          
+E                                                                           1                       0 <null>                                                          <null>                                                          
+F                                                                      <null>                       1 <null>                                                          <null>                                                          
+Z                                                                      <null>                       1 <null>                                                          <null>                                                          
+
+
+RDB$FUNCTION_NAME                                               RDB$ARGUMENT_POSITION RDB$ARGUMENT_NAME                                               RDB$NULL_FLAG RDB$ARGUMENT_MECHANISM RDB$RELATION_NAME                                               RDB$FIELD_NAME                                                  
+=============================================================== ===================== =============================================================== ============= ====================== =============================================================== =============================================================== 
+F2                                                                                  0 <null>                                                                 <null>                      1 <null>                                                          <null>                                                          
+F2                                                                                  1 A                                                                      <null>                      1 Q1                                                              A                                                               
+F2                                                                                  2 B                                                                      <null>                      1 <null>                                                          <null>                                                          
+F3                                                                                  0 <null>                                                                 <null>                      1 Q1                                                              B                                                               
+
+
+           Z 
+============ 
+      <null> 
+      <null> 
+
+
+          F2 
+============ 
+      <null> 
+
+
+        CAST         CAST 
+============ ============ 
+      <null>           -1 
+
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-DROP DOMAIN DN failed
+-Domain DN is used in procedure P2 (parameter name A) and cannot be dropped
+After line 43 in file /tmp/dom.sql
+Statement failed, SQLSTATE = 42000
+unsuccessful metadata update
+-DROP DOMAIN DC failed
+-Domain DC is used in procedure P2 (parameter name F) and cannot be dropped
+After line 44 in file /tmp/dom.sql
+Procedure text:
+=============================================================================
+declare v type of dc; begin z=a; suspend; z=v; suspend; end
+=============================================================================
+Parameters:
+A                                 INPUT (TYPE OF DN) INTEGER
+B                                 INPUT (TYPE OF COLUMN Q1.A) CHAR(4) CHARACTER SET OCTETS
+C                                 INPUT (DN) INTEGER
+E                                 INPUT INTEGER
+F                                 INPUT (TYPE OF DC) INTEGER
+Z                                 OUTPUT (TYPE OF DN) INTEGER
+
+RDB$MESSAGE                     açé
+OCTET_LENGTH                    5
+CHAR_LENGTH                     5
+
+
+
+RDB$VIEW_SOURCE BLOB 
+select a from b where a>1 with check option
+
+RDB$VIEW_SOURCE BLOB 
+select a from b where a>1 with check option
+
+RDB$VIEW_SOURCE BLOB 
+with x as (select a from b where a>1) select a from x
+
+
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint  on view or table VB
+-At trigger 'CHECK_6'
+After line 61 in file /tmp/dom.sql
+
+A                               0
+
+
+
+HASH                            1040922164382219191
+HASH                            67583
+HASH                            528527848925119312
+HASH                            1589780706250377733
+HASH                            153722867297760033
+
+

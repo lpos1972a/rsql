@@ -1,0 +1,79 @@
+
+CONSTANT                        A1
+
+
+
+ID                              1
+Z                               7
+A                               B                               D                               F                               G                               H                               I                               J                               M                               N                               <null>
+S                               BI                              TZ                              <null>
+FL                              <null>
+OB                              <null>
+L                               <null>
+
+ID                              2
+Z                               7
+A                               <null>
+B                               <null>
+D                               <null>
+F                               <null>
+G                               <null>
+H                               <null>
+I                               <null>
+J                               <null>
+M                               <null>
+N                               S                               <null>
+BI                              <null>
+TZ                              <null>
+FL                              OB                              <null>
+L                               <null>
+
+ID                              3
+Z                               7
+A                               <null>
+B                               <null>
+D                               <null>
+F                               <null>
+G                               <null>
+H                               <null>
+I                               <null>
+J                               <null>
+M                               <null>
+N                               <null>
+S                               <null>
+BI                              <null>
+TZ                              <null>
+FL                              <null>
+OB                              <null>
+L                               <null>
+
+
+
+CONSTANT                        TDCOL
+
+
+
+A                               1
+B                               é
+C                               2
+D                               1
+
+
+
+CONSTANT                        USAF
+
+
+
+X                               3
+Y                               4
+
+
+
+CONSTANT                        VV
+
+
+
+UM                              1
+DOIS                            x
+
+

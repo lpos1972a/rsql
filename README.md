@@ -38,6 +38,22 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 | `--no-mapping` | ignora os mapeamentos de usuários, para recuperar o acesso se um deles trancar o SYSDBA |
 | `--no-sync` | não espera o disco no commit |
 
+## Trazer um banco do Firebird
+
+Faça o backup no Firebird 5 e restaure no RSQL, com o próprio `gbak` ou, sem ele, com o `rsqld`:
+
+```sh
+gbak -b -user sysdba -password senha servidor:/dados/loja.fdb loja.fbk
+gbak -c -user sysdba -password senha -se 127.0.0.1/3050:service_mgr /dados/loja.fbk loja.fdb
+rsqld --data DIR --restore /dados/loja.fbk loja.fdb        # com o servidor parado
+```
+
+O `-se` é necessário, e o arquivo `.fbk` é lido pelo servidor, então o caminho é o da máquina dele. Servem os backups comuns,
+os `-nt` e os `-zip`, em um só arquivo. O banco só aparece, ou só substitui o anterior com `-rep`, quando a restauração
+termina sem erro. O que o RSQL não tem (UDR, UDF, filtros de blob) ou que veio sem código-fonte é pulado, com um aviso
+`gbak: WARNING` para cada caso. Confira os avisos antes de usar o banco. Os testes usaram backups do Firebird 5.0.4;
+os de versões anteriores não foram testados.
+
 ## O que funciona
 
 | Área | Recursos |
@@ -55,8 +71,8 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 
 ## O que ainda falta
 
-- **Arquivos do Firebird.** O RSQL não abre `.fdb` do Firebird nem lê ou grava `.fbk` do `gbak`; tem formato próprio.
-  Para migrar, extraia o script com `isql -x` e copie os dados por um cliente.
+- **Arquivos do Firebird.** O RSQL restaura `.fbk`, mas não abre `.fdb` do Firebird nem grava `.fbk`; tem formato próprio.
+  Os backups feitos no RSQL só servem para o RSQL.
 - **Transações maiores que a memória.** O banco pode ser maior que a memória, mas o que uma transação alterou fica em RAM
   até o commit. Passado o limite de `--tx-memory`, a instrução falha com erro. Também ficam em RAM os grupos de `GROUP BY`,
   as funções de janela, o índice das junções por hash e as tabelas temporárias.
@@ -64,7 +80,7 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 - **UDR e UDF, filtros de blob.**
 - **Replicação, shadows, cifra do banco em disco, `nbackup` incremental, trace por serviço.**
 - **Autenticação `Legacy_Auth`.**
-- **Requisições BLR em geral.** Só as de leitura usadas pelo isql; por isso o `gbak` não funciona. O serviço de backup do próprio RSQL sim.
+- **Requisições BLR em geral.** Só as de leitura usadas pelo isql; por isso o `gbak` só funciona com `-se`, em que quem trabalha é o servidor.
 
 `CAST ... FORMAT`, `ANY_VALUE` e `CREATE OR ALTER TABLE` não existem no Firebird 5 e são recusados aqui também.
 
@@ -110,6 +126,7 @@ Medição com 10 milhões de linhas (arquivo de 5 GB), servidor limitado a 1 GB 
 ```sh
 cargo test                                            # motor, sem rede
 ISC_PASSWORD=senha tests/golden.sh 127.0.0.1/3050     # compara com saídas de um Firebird real (requer isql)
+ISC_PASSWORD=senha tests/fbk.sh 127.0.0.1/3050 /tmp   # restaura backups do Firebird e compara (requer gbak e isql)
 python3 tests/crash.py target/release/rsqld           # mata o servidor gravando e confere os dados (requer firebirdsql)
 python3 tests/sessions.py 3050 /tmp/s.fdb             # cenários com várias conexões
 python3 tests/arrays.py 3050 /tmp/a.fdb               # colunas ARRAY e fatias pelo protocolo
@@ -123,7 +140,8 @@ Resultados desta versão:
 
 | Verificação | Resultado |
 |---|---|
-| Saída do isql contra o Firebird 5.0.4 (5.900 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
+| Saída do isql contra o Firebird 5.0.4 (6.050 linhas) | 37 linhas diferentes, em `psql`, `feat`, `priv`, `array` e `exttx` |
+| Conteúdo e comportamento de 6 backups do Firebird 5.0.4 restaurados (1.986 linhas) | nenhuma diferença |
 | Chaves, dados cifrados e assinaturas trocados com o Firebird 5.0.4 | 2.010 comparações, nenhuma diferença |
 | Testes do driver Python `firebirdsql` 1.5.2 | todos passam (2 são pulados pelo próprio driver) |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |
@@ -144,6 +162,7 @@ Resultados desta versão:
 | `mapping` | mapeamento de usuários e papéis |
 | `external` | cliente de rede e conexões de `EXECUTE STATEMENT ... ON EXTERNAL` |
 | `extfile` | tabelas externas: formato do registro e acesso aos arquivos |
+| `fbk` | leitura dos backups `.fbk` do Firebird |
 | `server`, `wire`, `srp`, `blr`, `events`, `sec` | rede, autenticação, eventos e usuários |
 
 Os dados derivados do Firebird e suas licenças estão descritos em [NOTICE.md](NOTICE.md).

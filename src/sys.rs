@@ -111,14 +111,35 @@ fn trigger_type(e: &TrigEvents) -> i64 {
         TrigEvents::TxCommit => 8195,
         TrigEvents::TxRollback => 8196,
         TrigEvents::Ddl(before, ev) => {
-            let all = (1i64 << 47) - 1;
             let mut m = 0i64;
             for e in ev {
                 m |= 1 << (1 + DDL_EVENTS.iter().position(|x| x == e).unwrap_or(0));
             }
-            0x4000 | if ev.is_empty() { all & !0x6001 } else { m } | !*before as i64
+            0x4000 | if ev.is_empty() { ANY_DDL } else { m } | !*before as i64
         }
     }
+}
+const ANY_DDL: i64 = 0x7FFF_FFFF_FFFF_9FFE;
+/// O inverso de `trigger_type`.
+pub fn trigger_events(t: i64) -> Option<TrigEvents> {
+    let before = t & 1 == 1;
+    Some(match t {
+        8192 => TrigEvents::Connect,
+        8193 => TrigEvents::Disconnect,
+        8194 => TrigEvents::TxStart,
+        8195 => TrigEvents::TxCommit,
+        8196 => TrigEvents::TxRollback,
+        1..8192 => {
+            let v = t + before as i64;
+            TrigEvents::Dml(before, (0..3).filter_map(|i| [None, Some('I'), Some('U'), Some('D')][(v >> (2 * i + 1) & 3) as usize]).collect())
+        }
+        t if t & 0x6000 == 0x4000 || t > 0xFFFF => {
+            let ev = (0..DDL_EVENTS.len()).filter(|i| t >> (i + 1) & 1 == 1 && !DDL_EVENTS[*i].is_empty()).map(|i| DDL_EVENTS[i].to_string()).collect();
+            // Aqui o bit zero diz AFTER, ao contrário dos gatilhos de tabela.
+            TrigEvents::Ddl(!before, if t & ANY_DDL == ANY_DDL { vec![] } else { ev })
+        }
+        _ => return None,
+    })
 }
 const DDL_EVENTS: &[&str] = &[
     "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "CREATE PROCEDURE", "ALTER PROCEDURE", "DROP PROCEDURE", "CREATE FUNCTION", "ALTER FUNCTION", "DROP FUNCTION",
@@ -185,12 +206,21 @@ pub fn dependencies(cat: &Catalog) -> Vec<(String, i32, String, i32, Option<Stri
                 _ => None,
             })
             .collect();
+        // Só é tabela o nome que está onde cabe uma tabela; colunas podem ter o mesmo nome.
+        let word = |i: usize, w: &[&str]| matches!(toks.get(i).map(|t| &t.tok), Some(crate::lexer::Tok::Id(n, false)) if w.contains(&n.as_str()));
+        let sym = |i: usize, c: &str| matches!(toks.get(i).map(|t| &t.tok), Some(crate::lexer::Tok::Sym(s)) if *s == c);
+        let from = |i: usize| word(i, &["FROM", "JOIN", "INTO", "UPDATE", "USING", "COLUMN"]);
+        let as_table = |n: &str| {
+            (1..toks.len()).any(|i| {
+                matches!(&toks[i].tok, crate::lexer::Tok::Id(x, _) if x == n) && (from(i - 1) || sym(i - 1, ",") || sym(i - 1, "(") && i > 1 && (from(i - 2) || sym(i - 2, "(")))
+            })
+        };
         let mut rels: Vec<&str> = tables.to_vec();
         for i in &ids {
             if *i == name {
                 continue;
             }
-            if let Some(r) = cat.relations.get(*i) {
+            if let Some(r) = cat.relations.get(*i).filter(|_| as_table(i)) {
                 out.push((name.to_string(), kind, i.to_string(), r.is_view() as i32, None));
                 if !rels.contains(i) {
                     rels.push(i);
@@ -229,7 +259,7 @@ pub fn dependencies(cat: &Catalog) -> Vec<(String, i32, String, i32, Option<Stri
         scan(&t.name, 2, &t.text, &own);
         if let Some(n) = &t.table {
             if !out_has(&t.text, n) {
-                scan(&t.name, 2, &format!("\"{n}\""), &[]);
+                scan(&t.name, 2, &format!("FROM \"{n}\""), &[]);
             }
         }
     }
@@ -293,7 +323,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                     _ => 0,
                 };
                 put(vec![
-                    ("RDB$VIEW_SOURCE", r.view.as_ref().map_or(Value::Null, |v| s(&v.text))),
+                    ("RDB$VIEW_SOURCE", r.view.as_ref().map_or(Value::Null, |v| s(if v.check { format!("{} with check option", v.text) } else { v.text.clone() }))),
                     ("RDB$DESCRIPTION", os(&r.comment)),
                     ("RDB$EXTERNAL_FILE", os(&r.file)),
                     ("RDB$RELATION_ID", n(r.id)),
@@ -324,7 +354,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                         ("RDB$FIELD_ID", n(c.id as i32)),
                         ("RDB$DESCRIPTION", os(&c.comment)),
                         ("RDB$SYSTEM_FLAG", n(sys as i32)),
-                        ("RDB$NULL_FLAG", flag(c.not_null && !c.domain.as_ref().and_then(|d| cat.domains.get(d)).is_some_and(|d| d.not_null))),
+                        ("RDB$NULL_FLAG", flag(c.not_null && (!c.domain.as_ref().and_then(|d| cat.domains.get(d)).is_some_and(|d| d.not_null) || r.constraints.iter().any(|k| matches!(&k.kind, ConType::NotNull { col } if *col == c.name))))),
                         ("RDB$DEFAULT_SOURCE", c.default.as_ref().map_or(Value::Null, |d| s(format!("default {d}")))),
                         ("RDB$COLLATION_ID", if c.collate.is_some() { n(c.desc.coll.id) } else { Value::Null }),
                         ("RDB$GENERATOR_NAME", c.identity.as_ref().map_or(Value::Null, |i| s(&i.generator))),
@@ -363,7 +393,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 }
             }
             for r in cat.procedures.values().chain(cat.functions.values()) {
-                for (i, p) in r.ret.iter().chain(&r.ins).chain(&r.outs).enumerate().filter(|p| p.1.domain.is_none()) {
+                for (i, p) in r.ret.iter().chain(&r.ins).chain(&r.outs).enumerate().filter(|p| p.1.domain.is_none() && p.1.like == Like::None) {
                     let mut v = field_row(implicit(r.id, i), &p.desc, false, &r.owner);
                     v.push(("RDB$NULL_FLAG", flag(p.not_null)));
                     put(v);
@@ -610,7 +640,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 put(vec![
                     ("RDB$EXCEPTION_NAME", s(&x.name)),
                     ("RDB$EXCEPTION_NUMBER", n(x.id)),
-                    ("RDB$MESSAGE", s(&x.msg)),
+                    ("RDB$MESSAGE", s(charset::decode(charset::NONE, x.msg.as_bytes()).unwrap_or_default())),
                     ("RDB$DESCRIPTION", os(&x.comment)),
                     ("RDB$SYSTEM_FLAG", n(0)),
                     ("RDB$OWNER_NAME", s(&x.owner)),
@@ -648,12 +678,14 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                             ("RDB$PROCEDURE_NAME", s(&r.name)),
                             ("RDB$PARAMETER_NUMBER", n(i as i32)),
                             ("RDB$PARAMETER_TYPE", n(t)),
-                            ("RDB$FIELD_SOURCE", s(p.domain.clone().unwrap_or_else(|| implicit(r.id, k)))),
+                            ("RDB$FIELD_SOURCE", s(param_source(&cat, p, r.id, k))),
                             ("RDB$DESCRIPTION", os(&p.comment)),
                             ("RDB$SYSTEM_FLAG", n(0)),
                             ("RDB$DEFAULT_SOURCE", p.default.as_ref().map_or(Value::Null, |d| s(format!("= {d}")))),
-                            ("RDB$NULL_FLAG", flag(p.not_null)),
-                            ("RDB$PARAMETER_MECHANISM", n(0)),
+                            ("RDB$NULL_FLAG", param_null(&cat, p)),
+                            ("RDB$PARAMETER_MECHANISM", n((p.like != Like::None) as i32)),
+("RDB$RELATION_NAME", param_col(p).map_or(Value::Null, |c| s(c.0))),
+("RDB$FIELD_NAME", param_col(p).map_or(Value::Null, |c| s(c.1))),
                             ("RDB$PACKAGE_NAME", os(&r.package)),
                         ]);
                     }
@@ -688,10 +720,12 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                         ("RDB$ARGUMENT_POSITION", n(i as i32)),
                         ("RDB$PACKAGE_NAME", os(&r.package)),
                         ("RDB$ARGUMENT_NAME", if i == 0 { Value::Null } else { s(&p.name) }),
-                        ("RDB$FIELD_SOURCE", s(p.domain.clone().unwrap_or_else(|| implicit(r.id, i)))),
+                        ("RDB$FIELD_SOURCE", s(param_source(&cat, p, r.id, i))),
                         ("RDB$DEFAULT_SOURCE", p.default.as_ref().map_or(Value::Null, |d| s(format!("= {d}")))),
-                        ("RDB$NULL_FLAG", flag(p.not_null)),
-                        ("RDB$ARGUMENT_MECHANISM", n(0)),
+                        ("RDB$NULL_FLAG", param_null(&cat, p)),
+                        ("RDB$ARGUMENT_MECHANISM", n((p.like != Like::None) as i32)),
+("RDB$RELATION_NAME", param_col(p).map_or(Value::Null, |c| s(c.0))),
+("RDB$FIELD_NAME", param_col(p).map_or(Value::Null, |c| s(c.1))),
                         ("RDB$SYSTEM_FLAG", n(0)),
                     ]);
                 }
@@ -740,7 +774,9 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                 }
             }
             for g in &cat.grants {
+                let ddl = g.object.is_empty();
                 let k = match g.kind {
+                    k if ddl => ddl_class(k).0,
                     ObjKind::Table | ObjKind::View => 0,
                     k => kind_id(k),
                 };
@@ -749,7 +785,7 @@ pub fn rows(a: &Att, f: &Frame, rel: &Arc<Relation>) -> Res<Vec<Row>> {
                     ("RDB$GRANTOR", s(&g.grantor)),
                     ("RDB$PRIVILEGE", s(g.privilege.to_string())),
                     ("RDB$GRANT_OPTION", n(if g.option { if g.privilege == 'M' { 2 } else { 1 } } else { 0 })),
-                    ("RDB$RELATION_NAME", s(&g.object)),
+                    ("RDB$RELATION_NAME", s(if ddl { format!("SQL${}", ddl_class(g.kind).1) } else { g.object.clone() })),
                     ("RDB$FIELD_NAME", os(&g.field)),
                     ("RDB$USER_TYPE", n(kind_id(g.grantee_kind))),
                     ("RDB$OBJECT_TYPE", n(k)),
@@ -995,4 +1031,44 @@ fn fk_triggers<'a>(on_update: &'a RefAction, on_delete: &'a RefAction) -> impl I
 fn sys_indices() -> &'static Vec<Vec<&'static str>> {
     static T: std::sync::OnceLock<Vec<Vec<&'static str>>> = std::sync::OnceLock::new();
     T.get_or_init(|| include_str!("../data/sys_indices.txt").lines().map(|l| l.split(':').collect()).filter(|v: &Vec<&str>| v.len() == 9).collect())
+}
+
+/// Domínio de um parâmetro; `TYPE OF COLUMN` aponta para o da coluna.
+fn param_source(cat: &Catalog, p: &Param, id: u32, i: usize) -> String {
+    let col = |t: &str, c: &str| {
+        let r = cat.relations.get(t)?;
+        let f = r.field(c)?;
+        Some(f.domain.clone().unwrap_or_else(|| implicit(r.id, f.id)))
+    };
+    match &p.like {
+        Like::Domain(d) => Some(d.clone()),
+        Like::Column(t, c) => col(t, c),
+        Like::None => p.domain.clone(),
+    }
+    .unwrap_or_else(|| implicit(id, i))
+}
+/// Só o NOT NULL escrito no parâmetro, não o que vem do domínio.
+fn param_null(cat: &Catalog, p: &Param) -> Value {
+    flag(p.not_null && !p.domain.as_ref().and_then(|d| cat.domains.get(d)).is_some_and(|d| d.not_null))
+}
+fn param_col(p: &Param) -> Option<(&str, &str)> {
+    if let Like::Column(t, c) = &p.like { Some((t, c)) } else { None }
+}
+/// Privilégios de DDL valem para um tipo de objeto, com número e nome próprios.
+fn ddl_class(k: ObjKind) -> (i32, &'static str) {
+    match k {
+        ObjKind::Database => (21, "DATABASE"),
+        ObjKind::View => (23, "VIEWS"),
+        ObjKind::Procedure => (24, "PROCEDURES"),
+        ObjKind::Function => (25, "FUNCTIONS"),
+        ObjKind::Package => (26, "PACKAGES"),
+        ObjKind::Generator => (27, "GENERATORS"),
+        ObjKind::Domain => (28, "DOMAINS"),
+        ObjKind::Exception => (29, "EXCEPTIONS"),
+        ObjKind::Role => (30, "ROLES"),
+        ObjKind::CharSet => (31, "CHARSETS"),
+        ObjKind::Collation => (32, "COLLATIONS"),
+        ObjKind::Filter => (33, "FILTERS"),
+        _ => (22, "TABLES"),
+    }
 }

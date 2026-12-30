@@ -88,10 +88,10 @@ fn describe(d: &Ddl) -> (String, &'static str, String, &'static str) {
     }
 }
 
-struct D<'a> {
-    sql: &'a str,
-    a: &'a Att,
-    c: &'a Ctx,
+pub(crate) struct D<'a> {
+    pub sql: &'a str,
+    pub a: &'a Att,
+    pub c: &'a Ctx,
 }
 
 impl Att {
@@ -167,12 +167,12 @@ impl Att {
 }
 
 impl D<'_> {
-    fn alter<T>(&self, f: impl FnOnce(&mut Catalog) -> Res<T>) -> Res<T> {
+    pub fn alter<T>(&self, f: impl FnOnce(&mut Catalog) -> Res<T>) -> Res<T> {
         let r = self.c.tx.alter(f)?;
         self.a.enter(&self.c.tx);
         Ok(r)
     }
-    fn cat(&self) -> Arc<Catalog> {
+    pub fn cat(&self) -> Arc<Catalog> {
         self.a.catalog()
     }
     /// Linha e coluna de um trecho no comando.
@@ -407,7 +407,7 @@ impl D<'_> {
                 a.compile_stored(ObjKind::Trigger, name).map(|_| ())
             }
             Ddl::Package { mode, name, definer, items, src } => self.package(*mode, name, *definer, items, src),
-            Ddl::PackageBody { mode, name, items, src } => self.package_body(*mode, name, items, src),
+            Ddl::PackageBody { mode, name, items, src } => self.package_body(*mode, name, items, src, true),
             Ddl::DropPackageBody(n) => {
                 let p = self.cat().packages.get(n).cloned().filter(|p| p.body.is_some()).ok_or_else(|| gds("dyn_package_not_found").s(n))?;
                 self.can_alter(&p.owner, ObjKind::Package)?;
@@ -522,7 +522,7 @@ impl D<'_> {
         self.a.db.gen_set(id, start.wrapping_sub(inc));
         Ok(())
     }
-    fn create_index(&self, mut i: Index) -> Res<()> {
+    pub fn create_index(&self, mut i: Index) -> Res<()> {
         let name = i.name.clone();
         self.alter(|c| {
             i.id = c.new_id();
@@ -556,7 +556,7 @@ impl D<'_> {
         }
         Ok(())
     }
-    fn update_rel(&self, n: &str, f: impl FnOnce(&mut Relation) -> Res<()>) -> Res<()> {
+    pub fn update_rel(&self, n: &str, f: impl FnOnce(&mut Relation) -> Res<()>) -> Res<()> {
         self.alter(|c| {
             let r = c.relations.get_mut(n).ok_or_else(|| gds("dyn_table_not_found").s(n))?;
             f(Arc::make_mut(r))
@@ -1229,16 +1229,7 @@ impl D<'_> {
             return Err(gds("dyn_dup_table").s(&d.name));
         }
         let old = old.filter(|_| mode != Mode::Recreate);
-        let c = self.comp(&def.text);
-        let sig = psql::sig_of(&c, d)?;
-        // body_pos é relativo ao comando inteiro; o texto guardado começa no nome.
-        let body_pos = body_offset(&def.text);
-        let (line, col) = self.place(def.start);
-        let r = Routine {
-            id: old.as_ref().map_or(0, |o| o.id), name: d.name.clone(), package: None, func, text: def.text.clone(), body_pos, line, col, ins: sig.ins, outs: sig.outs, ret: sig.ret,
-            deterministic: d.deterministic, definer: d.definer, owner: old.as_ref().map_or(self.a.user.clone(), |o| o.owner.clone()), selectable: false, private: false,
-            comment: old.and_then(|o| o.comment.clone()),
-        };
+        let r = Routine { id: old.as_ref().map_or(0, |o| o.id), comment: old.as_ref().and_then(|o| o.comment.clone()), ..self.stored_routine(def, func, old.as_ref().map(|o| o.owner.clone()))? };
         self.put_routine(d.name.clone(), r)?;
         let u = self.a.compile_stored(kind, &d.name)?;
         if !func && u.suspends {
@@ -1251,7 +1242,20 @@ impl D<'_> {
         }
         Ok(())
     }
-    fn put_routine(&self, key: String, mut r: Routine) -> Res<()> {
+    /// Descrição de uma rotina, ainda sem compilar o corpo.
+    pub fn stored_routine(&self, def: &Src<RoutineDef>, func: bool, owner: Option<String>) -> Res<Routine> {
+        let d = &def.node;
+        let c = self.comp(&def.text);
+        let sig = psql::sig_of(&c, d)?;
+        // body_pos é relativo ao comando inteiro; o texto guardado começa no nome.
+        let body_pos = body_offset(&def.text);
+        let (line, col) = self.place(def.start);
+        Ok(Routine {
+            id: 0, name: d.name.clone(), package: None, func, text: def.text.clone(), body_pos, line, col, ins: sig.ins, outs: sig.outs, ret: sig.ret,
+            deterministic: d.deterministic, definer: d.definer, owner: owner.unwrap_or_else(|| self.a.user.clone()), selectable: false, private: false, comment: None,
+        })
+    }
+    pub fn put_routine(&self, key: String, mut r: Routine) -> Res<()> {
         self.alter(|c| {
             if r.id == 0 {
                 r.id = c.new_id();
@@ -1262,7 +1266,7 @@ impl D<'_> {
         })
     }
 
-    fn package(&self, mode: Mode, name: &str, definer: Option<bool>, items: &[RoutineDef], src: &str) -> Res<()> {
+    pub fn package(&self, mode: Mode, name: &str, definer: Option<bool>, items: &[RoutineDef], src: &str) -> Res<()> {
         let old = self.cat().packages.get(name).cloned();
         match (mode, &old) {
             (Mode::Create, Some(_)) => return Err(dup("RDB$INDEX_47", "RDB$PACKAGES", &[("RDB$PACKAGE_NAME", name)])),
@@ -1303,7 +1307,8 @@ impl D<'_> {
             Ok(())
         })
     }
-    fn package_body(&self, mode: Mode, name: &str, items: &[RoutineDef], src: &str) -> Res<()> {
+    /// Sem `check`, os corpos não são compilados: na restauração, podem citar o que ainda não existe.
+    pub fn package_body(&self, mode: Mode, name: &str, items: &[RoutineDef], src: &str, check: bool) -> Res<()> {
         let p = self.cat().packages.get(name).cloned().ok_or_else(|| gds("dyn_package_not_found").s(name))?;
         self.can_alter(&p.owner, ObjKind::Package)?;
         if mode == Mode::Create && p.body.is_some() {
@@ -1342,7 +1347,7 @@ impl D<'_> {
                 return Err(gds(if func { "dyn_funcnotdef_package" } else { "dyn_procnotdef_package" }).s(&h.name).s(name));
             }
         }
-        for (k, func) in keys {
+        for (k, func) in keys.into_iter().filter(|_| check) {
             let u = self.a.compile_stored(if func { ObjKind::Function } else { ObjKind::Procedure }, &k)?;
             if u.suspends {
                 self.alter(|c| {
@@ -1460,14 +1465,16 @@ impl D<'_> {
             ObjKind::Domain => {
                 let d = cat.domains.get(n).ok_or_else(|| gds("dyn_domain_not_found"))?;
                 self.can_alter(&d.owner, k)?;
-                let uses = |p: &Param| p.domain.as_deref() == Some(n);
+                let uses = |p: &Param| p.domain.as_deref() == Some(n) || matches!(&p.like, Like::Domain(d) if d == n);
                 for r in cat.relations.values() {
                     if let Some(f) = r.fields.iter().find(|f| f.domain.as_deref() == Some(n)) {
                         return Err(gds("random").s(format!("Domain {n} is used in table {} (local name {}) and cannot be dropped", r.name, f.name)));
                     }
                 }
-                if cat.procedures.values().chain(cat.functions.values()).any(|r| r.ins.iter().chain(&r.outs).chain(&r.ret).any(uses)) {
-                    return Err(gds("no_delete").gds("domain_name").s(n).gds("dependency").n(1));
+                for (what, r) in cat.procedures.values().map(|r| ("procedure", r)).chain(cat.functions.values().map(|r| ("function", r))) {
+                    if let Some(p) = r.ins.iter().chain(&r.outs).chain(&r.ret).find(|p| uses(p)) {
+                        return Err(gds("random").s(format!("Domain {n} is used in {what} {} (parameter name {}) and cannot be dropped", r.name, p.name)));
+                    }
                 }
                 self.alter(|c| {
                     c.domains.remove(n);

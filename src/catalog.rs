@@ -169,7 +169,18 @@ pub struct Param {
     pub default: Option<String>,
     pub domain: Option<String>,
     #[serde(default)]
+    pub like: Like,
+    #[serde(default)]
     pub comment: Option<String>,
+}
+
+/// O que um parâmetro declarado com `TYPE OF` copia.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub enum Like {
+    #[default]
+    None,
+    Domain(String),
+    Column(String, String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

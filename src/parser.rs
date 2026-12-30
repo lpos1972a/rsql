@@ -857,7 +857,7 @@ impl<'a> Parser<'a> {
     /// Tipo de coluna ou domínio, que pode ser um array.
     pub fn type_dims(&mut self, array: bool) -> Res<TypeRef> {
         let mut t = TypeRef { spec: self.type_spec()?, not_null: false, collate: None, dims: vec![] };
-        if array && !matches!(t.spec, TypeSpec::Blob(..) | TypeSpec::Domain(_) | TypeSpec::ColumnOf(..)) && self.eat("[") {
+        if array && !matches!(t.spec, TypeSpec::Blob(..) | TypeSpec::Domain(_) | TypeSpec::TypeOf(_) | TypeSpec::ColumnOf(..)) && self.eat("[") {
             loop {
                 let a = self.array_bound()?;
                 // Um limite só: até ele a partir de 1, ou dele até 1 quando é menor.
@@ -1011,7 +1011,7 @@ impl<'a> Parser<'a> {
                     self.expect(".")?;
                     TypeSpec::ColumnOf(t, self.ident()?)
                 } else {
-                    TypeSpec::Domain(self.ident()?)
+                    TypeSpec::TypeOf(self.ident()?)
                 }
             }
             _ if !is_reserved(&w) => TypeSpec::Domain(w),

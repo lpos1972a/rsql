@@ -148,25 +148,28 @@ impl Att {
     }
 
     fn validate(&self, c: &Ctx, r: &RelC, row: &Row, update: bool) -> Res<()> {
-        for f in r.rel.fields.iter().filter(|f| f.not_null && f.computed.is_none()) {
-            if row.get(f.id).is_none_or(Value::is_null) {
-                return Err(gds("not_valid").s(format!("\"{}\".\"{}\"", r.rel.name, f.name)).s("*** null ***"));
-            }
-        }
+        let nulls = |to: usize| match r.rel.fields.iter().take(to).find(|f| f.not_null && f.computed.is_none() && row.get(f.id).is_none_or(Value::is_null)) {
+            Some(f) => Err(gds("not_valid").s(format!("\"{}\".\"{}\"", r.rel.name, f.name)).s("*** null ***")),
+            None => Ok(()),
+        };
         if r.checks.is_empty() && r.domains.is_empty() {
-            return Ok(());
+            return nulls(usize::MAX);
         }
+        // Os CHECKs da tabela são gatilhos e vêm antes da validação, que segue a ordem das colunas.
         let mut f = Frame::new(c.clone(), r.nslots, Rc::new([]));
-        for (n, d, id) in &r.domains {
-            self.domain_ok(d, row.get(*id).unwrap_or(&Value::Null), &mut f, || format!("\"{}\".\"{n}\"", r.rel.name))?;
-        }
         f.slots[0] = Some(Rec { row: row.clone(), rel: r.rel.id, recno: 0 });
         for (n, trig, e) in &r.checks {
             if self.eval(e, &mut f)?.as_bool() == Some(false) {
                 return Err(gds("check_constraint").s(n).s(&r.rel.name).gds("stack_trace").s(format!("At trigger 'CHECK_{}'", trig + update as u32)));
             }
         }
-        Ok(())
+        for (n, d, id) in &r.domains {
+            if let Err(e) = self.domain_ok(d, row.get(*id).unwrap_or(&Value::Null), &mut f, || format!("\"{}\".\"{n}\"", r.rel.name)) {
+                nulls(r.rel.fields.iter().position(|f| f.id == *id).unwrap_or(0))?;
+                return Err(e);
+            }
+        }
+        nulls(usize::MAX)
     }
 
     fn fire(&self, c: &Ctx, r: &RelC, before: bool, ev: char, old: Option<&Rec>, new: &mut Option<Rec>) -> Res<()> {
@@ -458,7 +461,12 @@ impl Compiler<'_> {
             let slot = self.slot();
             let cols = rel.fields.iter().enumerate().map(|(i, f)| (f.name.clone(), i, f.desc)).collect();
             let view = Some(item.cols.iter().map(|c| c.expr.clone()).collect());
-            return Ok((j, Target { rel, slot, new, view, check: vec![], cols }));
+            // Quem grava é o gatilho, e a condição da visão vale para os valores dados.
+            let mut check = vec![];
+            if let Some(s) = item.slot {
+                self.view_checks(&rel, s, &j, &mut check)?;
+            }
+            return Ok((j, Target { rel, slot, new, view, check, cols }));
         }
         let ro = || gds("read_only_view").s(name);
         let slot = item.slot.ok_or_else(ro)?;
@@ -1045,7 +1053,9 @@ impl Run<'_, '_> {
                 let ctx = f.ctx.clone();
                 let Some(rec) = att.update_row(&ctx, &rc, &old, v)? else { return Ok(()) };
                 self.n.upd += 1;
-                self.check(f, &rec)?;
+                if t.view.is_none() {
+                    self.check(f, &rec)?;
+                }
                 f.slots[t.new] = Some(rec);
                 self.emit(f)
             }
@@ -1092,13 +1102,27 @@ impl Run<'_, '_> {
         if t.check.is_empty() {
             return Ok(());
         }
-        let old = f.slots[t.slot].replace(rec.clone());
+        let (mut slot, mut rec) = (t.slot, rec.clone());
+        if let Some(v) = &t.view {
+            // As condições leem a tabela de base: põe nela os valores da visão.
+            let mut row = vec![];
+            for (e, x) in v.iter().zip(rec.row.iter()) {
+                if let Expr::Field(s, id) = e {
+                    slot = *s;
+                    row.resize(row.len().max(id + 1), Value::Null);
+                    row[*id] = x.clone();
+                }
+            }
+            rec = Rec::of(row);
+        }
+        let insert = f.slots[t.slot].is_none() || t.view.is_some();
+        let old = f.slots[slot].replace(rec);
         for (e, n, trig) in &t.check {
             if self.att.eval(e, f)?.as_bool() == Some(false) {
-                return Err(gds("check_constraint").s("").s(n).gds("stack_trace").s(format!("At trigger 'CHECK_{}'", trig + old.is_none() as u32)));
+                return Err(gds("check_constraint").s("").s(n).gds("stack_trace").s(format!("At trigger 'CHECK_{}'", trig + insert as u32)));
             }
         }
-        f.slots[t.slot] = old;
+        f.slots[slot] = old;
         Ok(())
     }
     fn emit(&mut self, f: &mut Frame) -> Res<()> {

@@ -186,7 +186,12 @@ pub fn param_of(c: &Compiler, p: &ParamDef) -> Res<Param> {
         return Err(gds("dsql_error").gds("wish_list").gds("random").s("Usage of domain or TYPE OF COLUMN of array type in PSQL"));
     }
     desc.nullable = !not_null;
-    Ok(Param { name: p.name.clone(), desc, not_null, default: p.default.as_ref().map(|d| d.text.clone()), domain, comment: None })
+    let like = match &p.ty.spec {
+        TypeSpec::TypeOf(n) => Like::Domain(n.clone()),
+        TypeSpec::ColumnOf(t, n) => Like::Column(t.clone(), n.clone()),
+        _ => Like::None,
+    };
+    Ok(Param { name: p.name.clone(), desc, not_null, default: p.default.as_ref().map(|d| d.text.clone()), domain, like, comment: None })
 }
 pub fn sig_of(c: &Compiler, d: &RoutineDef) -> Res<Sig> {
     let ret = match &d.ret {
@@ -262,7 +267,8 @@ pub fn compile_unit(c: &mut Compiler, s: Spec) -> Res<Unit> {
         c, ops: vec![], pos: vec![], at: (0, 0), vars: g_vars, loops: vec![], guards: 0, errs: 0, handlers: vec![], ncursors: 0, cursors: HashMap::new(),
         locals: HashMap::new(), suspends: false, new_slot, has_outs: !s.sig.outs.is_empty(), func: s.func,
     };
-    let r = g.block(s.body);
+    // As saídas começam com o padrão do domínio, como as variáveis.
+    let r = s.sig.outs.iter().zip(&outs).try_for_each(|(p, i)| g.default(*i, p)).and_then(|_| g.block(s.body));
     g.op(Op::Exit);
     let Gen { ops, pos, vars, handlers, ncursors, locals: units, suspends, .. } = g;
     c.scopes = saved;
@@ -354,6 +360,18 @@ impl Gen<'_, '_> {
         Ok(i)
     }
 
+    /// Valor inicial de uma variável, que pode vir do domínio.
+    fn default(&mut self, i: usize, p: &Param) -> Res<()> {
+        let text = p.default.clone().or_else(|| p.domain.as_ref().and_then(|n| self.c.cat.domains.get(n)).and_then(|d| d.default.clone()));
+        if let Some(t) = text {
+            let e = crate::parser::parse_expr(&t)?;
+            let e = self.c.to(&e, &p.desc)?;
+            let k = self.vars[i].clone();
+            self.op(Op::Assign(Dest::Var(0, i, p.desc, k, p.name.clone()), e));
+        }
+        Ok(())
+    }
+
     fn block(&mut self, b: &Block) -> Res<()> {
         // Sub-rotinas podem ser citadas antes do corpo; só a assinatura importa aqui.
         let mut subs = vec![];
@@ -371,14 +389,7 @@ impl Gen<'_, '_> {
                 Decl::Var(p) => {
                     let q = param_of(self.c, p)?;
                     let i = self.declare(&p.name, &q)?;
-                    // O padrão pode vir do domínio.
-                    let text = q.default.clone().or_else(|| q.domain.as_ref().and_then(|n| self.c.cat.domains.get(n)).and_then(|d| d.default.clone()));
-                    if let Some(t) = text {
-                        let e = crate::parser::parse_expr(&t)?;
-                        let e = self.c.to(&e, &q.desc)?;
-                        let k = self.vars[i].clone();
-                        self.op(Op::Assign(Dest::Var(0, i, q.desc, k, p.name.clone()), e));
-                    }
+                    self.default(i, &q)?;
                 }
                 Decl::Cursor { name, scroll, query } => {
                     let q = self.c.query(query)?;

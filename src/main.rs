@@ -23,6 +23,7 @@ Uso: rsqld [opções]
   --no-sync             não espera o disco no commit (mais rápido, pode perder dados em queda de energia)
   --trace               mostra cada pacote recebido, para diagnóstico (inclui valores de parâmetros)
   --set-password        define a senha do SYSDBA, lida de RSQL_PASSWORD, e sai
+  --restore FBK BANCO   cria um banco a partir de uma cópia do gbak do Firebird, sem abrir a porta, e sai
   --help                mostra esta ajuda
 
 Na primeira execução a senha do SYSDBA vem da variável RSQL_PASSWORD. Sem ela, uma
@@ -39,6 +40,7 @@ fn main() {
     let (mut restrict, mut crypt, mut sync, mut set, mut trace) = (false, false, true, false, false);
     let mut external: Vec<PathBuf> = vec![];
     let mut no_mapping = false;
+    let mut restore: Option<(String, String)> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| fail(format!("falta o valor de {a}")));
@@ -61,6 +63,7 @@ fn main() {
             "--no-mapping" => no_mapping = true,
             "--trace" => trace = true,
             "--set-password" => set = true,
+            "--restore" => restore = Some((val(), val())),
             "--help" | "-h" => {
                 print!("{HELP}");
                 return;
@@ -100,6 +103,21 @@ fn main() {
         }
     }
     if set {
+        return;
+    }
+    if let Some((from, to)) = restore {
+        let abs = |p: &str| std::path::absolute(p).unwrap_or_else(|e| fail(format!("{p}: {e}"))).display().to_string();
+        let srv = Server::new(Config { data_dir: data, restrict: false, external, sync, require_crypt: crypt, trace }, sec);
+        // A cópia é relativa ao diretório atual; o banco, ao diretório de dados, como numa conexão.
+        match srv.restore(&abs(&from), &to, &Default::default(), "SYSDBA") {
+            Ok((db, log)) => {
+                print!("{log}");
+                println!("{}", db.path.display());
+                db.close().unwrap_or_else(|e| fail(e.message()));
+                db.shutdown();
+            }
+            Err(e) => fail(e.message()),
+        }
         return;
     }
     let l = TcpListener::bind((listen.as_str(), port)).unwrap_or_else(|e| fail(format!("{listen}:{port}: {e}")));

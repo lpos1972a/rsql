@@ -208,6 +208,8 @@ pub enum TypeSpec {
     Text(Option<u32>, bool, Option<String>),
     Blob(i16, Option<String>),
     Domain(String),
+    /// `TYPE OF` de um domínio: só o tipo, sem as restrições dele.
+    TypeOf(String),
     ColumnOf(String, String),
 }
 

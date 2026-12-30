@@ -1,0 +1,583 @@
+
+CONSTANT                        IDT
+
+
+
+A                               4
+B                               9
+
+
+
+CONSTANT                        PAI
+
+
+
+ID                              1
+U1                              um
+
+ID                              2
+U1                              <null>
+
+
+
+CONSTANT                        SQS
+
+
+
+CONSTANT                        T
+
+
+
+ID                              10
+IDA                             <null>
+A                               Ã§Ã£o
+A2                              abc
+N                               12.3456
+C                                                                          20
+C2                              Ã§Ã£O
+S                               1
+I                               2
+L                               -3
+I128                                  170141183460469231731687303715884105727
+N4                              -1.25
+N38                                                         -12345.0123456789
+DF16                                                1.5
+DF34                                                            -2.25E+100
+F                               1.5
+D                               -2.500000000000000
+CH                              é
+CHN                             ��
+VB                              0102
+BN                              0A0B0C0D
+BO                              <true>
+DT                              2024-02-29
+TM                              12:34:56.7891
+TS                              2020-01-02 03:04:05.6789
+TTZ                             10:20:30.5000 America/Sao_Paulo
+TSTZ                            2024-07-01 10:20:30.0000 Europe/Berlin
+BT BLOB
+texto Ã§Ã£o
+BB BLOB
+
+BX BLOB
+su
+AR                              <null>
+AR2                             <null>
+AR3                             <null>
+NC                              ab
+VCOL                            X1
+PID                             1
+
+ID                              13
+IDA                             <null>
+A                               x
+A2                              abc
+N                               0.0000
+C                                                                          26
+C2                              X
+S                               3
+I                               1
+L                               <null>
+I128                            <null>
+N4                              <null>
+N38                             <null>
+DF16                            <null>
+DF34                            <null>
+F                               <null>
+D                               <null>
+CH                              <null>
+CHN                             <null>
+VB                              <null>
+BN                              <null>
+BO                              <null>
+DT                              <null>
+TM                              <null>
+TS                              <null>
+TTZ                             <null>
+TSTZ                            <null>
+BT                              <null>
+BB                              <null>
+BX                              <null>
+AR                              <null>
+AR2                             <null>
+AR3                             <null>
+NC                              <null>
+VCOL                            <null>
+PID                             <null>
+
+ID                              16
+IDA                             <null>
+A                               neg
+A2                              abc
+N                               -1.0000
+C                                                                          32
+C2                              NEG
+S                               7
+I                               -2147483648
+L                               <null>
+I128                            <null>
+N4                              <null>
+N38                             <null>
+DF16                            <null>
+DF34                            <null>
+F                               -1e-30
+D                               1.000000000000000e+300
+CH                              <null>
+CHN                             <null>
+VB                              <null>
+BN                              <null>
+BO                              <false>
+DT                              <null>
+TM                              <null>
+TS                              <null>
+TTZ                             <null>
+TSTZ                            <null>
+BT                              <null>
+BB                              <null>
+BX                              <null>
+AR                              <null>
+AR2                             <null>
+AR3                             <null>
+NC                              <null>
+VCOL                            <null>
+PID                             <null>
+
+
+
+CONSTANT                        V1
+
+
+
+X                               10
+Y                               Ã§Ã£o
+
+X                               13
+Y                               x
+
+X                               16
+Y                               neg
+
+
+
+CONSTANT                        V2
+
+
+
+X                               10
+ID                              <null>
+
+X                               13
+ID                              <null>
+
+X                               16
+ID                              <null>
+
+
+
+RDB$USER                        ANA
+RDB$PRIVILEGE                   G
+RDB$GRANT_OPTION                1
+RDB$RELATION_NAME               G1
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 14
+
+RDB$USER                        ANA
+RDB$PRIVILEGE                   M
+RDB$GRANT_OPTION                2
+RDB$RELATION_NAME               R1
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 13
+
+RDB$USER                        ANA
+RDB$PRIVILEGE                   C
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               SQL$TABLES
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 22
+
+RDB$USER                        BIA
+RDB$PRIVILEGE                   G
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               EX1
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 7
+
+RDB$USER                        BIA
+RDB$PRIVILEGE                   M
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               R2
+RDB$FIELD_NAME                  D
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 13
+
+RDB$USER                        BIA
+RDB$PRIVILEGE                   S
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               T
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        BIA
+RDB$PRIVILEGE                   U
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               T
+RDB$FIELD_NAME                  A
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        P1
+RDB$PRIVILEGE                   S
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               T
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   5
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        PUBLIC
+RDB$PRIVILEGE                   D
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               PAI
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        PUBLIC
+RDB$PRIVILEGE                   I
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               PAI
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        PUBLIC
+RDB$PRIVILEGE                   R
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               PAI
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        PUBLIC
+RDB$PRIVILEGE                   S
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               PAI
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        PUBLIC
+RDB$PRIVILEGE                   U
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               PAI
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   8
+RDB$OBJECT_TYPE                 0
+
+RDB$USER                        R1
+RDB$PRIVILEGE                   X
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               P1
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   13
+RDB$OBJECT_TYPE                 5
+
+RDB$USER                        R1
+RDB$PRIVILEGE                   L
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               SQL$VIEWS
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   13
+RDB$OBJECT_TYPE                 23
+
+RDB$USER                        TR1
+RDB$PRIVILEGE                   X
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               FU
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   2
+RDB$OBJECT_TYPE                 15
+
+RDB$USER                        V1
+RDB$PRIVILEGE                   X
+RDB$GRANT_OPTION                0
+RDB$RELATION_NAME               PK
+RDB$FIELD_NAME                  <null>
+RDB$USER_TYPE                   1
+RDB$OBJECT_TYPE                 18
+
+
+
+RDB$CONSTRAINT_NAME             CK1
+RDB$CONSTRAINT_TYPE             CHECK
+RDB$RELATION_NAME               T
+RDB$INDEX_NAME                  <null>
+
+RDB$CONSTRAINT_NAME             FK1
+RDB$CONSTRAINT_TYPE             FOREIGN KEY
+RDB$RELATION_NAME               T
+RDB$INDEX_NAME                  IXFK
+
+RDB$CONSTRAINT_NAME             INTEG_1
+RDB$CONSTRAINT_TYPE             NOT NULL
+RDB$RELATION_NAME               PAI
+RDB$INDEX_NAME                  <null>
+
+RDB$CONSTRAINT_NAME             INTEG_2
+RDB$CONSTRAINT_TYPE             PRIMARY KEY
+RDB$RELATION_NAME               PAI
+RDB$INDEX_NAME                  IXPAI
+
+RDB$CONSTRAINT_NAME             INTEG_3
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               PAI
+RDB$INDEX_NAME                  RDB$1
+
+RDB$CONSTRAINT_NAME             INTEG_4
+RDB$CONSTRAINT_TYPE             NOT NULL
+RDB$RELATION_NAME               T
+RDB$INDEX_NAME                  <null>
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_0
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$RELATIONS
+RDB$INDEX_NAME                  RDB$INDEX_0
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_11
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$GENERATORS
+RDB$INDEX_NAME                  RDB$INDEX_11
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_12
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$RELATION_CONSTRAINTS
+RDB$INDEX_NAME                  RDB$INDEX_12
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_13
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$REF_CONSTRAINTS
+RDB$INDEX_NAME                  RDB$INDEX_13
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_15
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$RELATION_FIELDS
+RDB$INDEX_NAME                  RDB$INDEX_15
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_17
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$FILTERS
+RDB$INDEX_NAME                  RDB$INDEX_17
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_18
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$PROCEDURE_PARAMETERS
+RDB$INDEX_NAME                  RDB$INDEX_18
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_19
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$CHARACTER_SETS
+RDB$INDEX_NAME                  RDB$INDEX_19
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_2
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$FIELDS
+RDB$INDEX_NAME                  RDB$INDEX_2
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_20
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$COLLATIONS
+RDB$INDEX_NAME                  RDB$INDEX_20
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_21
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$PROCEDURES
+RDB$INDEX_NAME                  RDB$INDEX_21
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_22
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$PROCEDURES
+RDB$INDEX_NAME                  RDB$INDEX_22
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_23
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$EXCEPTIONS
+RDB$INDEX_NAME                  RDB$INDEX_23
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_24
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$EXCEPTIONS
+RDB$INDEX_NAME                  RDB$INDEX_24
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_25
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$CHARACTER_SETS
+RDB$INDEX_NAME                  RDB$INDEX_25
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_26
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$COLLATIONS
+RDB$INDEX_NAME                  RDB$INDEX_26
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_32
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$TRANSACTIONS
+RDB$INDEX_NAME                  RDB$INDEX_32
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_39
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$ROLES
+RDB$INDEX_NAME                  RDB$INDEX_39
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_44
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$BACKUP_HISTORY
+RDB$INDEX_NAME                  RDB$INDEX_44
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_45
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$FILTERS
+RDB$INDEX_NAME                  RDB$INDEX_45
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_46
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$GENERATORS
+RDB$INDEX_NAME                  RDB$INDEX_46
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_47
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$PACKAGES
+RDB$INDEX_NAME                  RDB$INDEX_47
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_5
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$INDICES
+RDB$INDEX_NAME                  RDB$INDEX_5
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_53
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$FUNCTIONS
+RDB$INDEX_NAME                  RDB$INDEX_53
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_54
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$BACKUP_HISTORY
+RDB$INDEX_NAME                  RDB$INDEX_54
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_55
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$PUBLICATIONS
+RDB$INDEX_NAME                  RDB$INDEX_55
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_56
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$PUBLICATION_TABLES
+RDB$INDEX_NAME                  RDB$INDEX_56
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_7
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$SECURITY_CLASSES
+RDB$INDEX_NAME                  RDB$INDEX_7
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_8
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$TRIGGERS
+RDB$INDEX_NAME                  RDB$INDEX_8
+
+RDB$CONSTRAINT_NAME             RDB$INDEX_9
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               RDB$FUNCTIONS
+RDB$INDEX_NAME                  RDB$INDEX_9
+
+RDB$CONSTRAINT_NAME             UQS
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               T
+RDB$INDEX_NAME                  IXUQS
+
+RDB$CONSTRAINT_NAME             UQ_U
+RDB$CONSTRAINT_TYPE             UNIQUE
+RDB$RELATION_NAME               PAI
+RDB$INDEX_NAME                  UQ_U
+
+
+Statement failed, SQLSTATE = 23000
+violation of PRIMARY or UNIQUE KEY constraint "INTEG_2" on table "PAI"
+-Problematic key value is ("ID" = 100)
+
+ID                              19
+A                               local
+I                               1
+C                                                                          38
+C2                              LOCAL
+
+
+Statement failed, SQLSTATE = 23000
+validation error for column "T"."A", value "z"
+Statement failed, SQLSTATE = 23000
+violation of FOREIGN KEY constraint "FK1" on table "T"
+-Foreign key reference target does not exist
+-Problematic key value is ("PID" = 999)
+Statement failed, SQLSTATE = 23000
+Operation violates CHECK constraint CK1 on view or table T
+-At trigger 'CHECK_3'
+Statement failed, SQLSTATE = 23000
+violation of PRIMARY or UNIQUE KEY constraint "UQS" on table "T"
+-Problematic key value is ("S" = 100, "I" = 1)
+
+A                               5
+
+
+Statement failed, SQLSTATE = 42000
+OVERRIDING clause should be used when an identity column defined as 'GENERATED ALWAYS' is present in the INSERT's field list for table table/view IDT
+
+ID                              19
+PID                             101
+S                               100
+
+
+
+ID                              19
+PID                             <null>
+S                               100
+
+
+
+X                               10
+ID                              <null>
+
+X                               13
+ID                              <null>
+
+X                               16
+ID                              <null>
+
+X                               19
+ID                              <null>
+
+
+
+FU                              3
+FD                              3.0000
+F                               9
+
+
+
+R                               5
+S                               abc
+
+
+
+Y                               1
+
+
+
+GEN_ID                          76
+
+
+
+ID                              19
+
+

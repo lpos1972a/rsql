@@ -72,7 +72,7 @@ pub fn check_dims(d: &[(i32, i32)]) -> Res<()> {
     }
     Ok(())
 }
-fn count(d: &[(i32, i32)]) -> u64 {
+pub(crate) fn count(d: &[(i32, i32)]) -> u64 {
     d.iter().fold(1u64, |n, (l, u)| n.saturating_mul((*u as i64 - *l as i64 + 1).max(0) as u64))
 }
 /// Posição de um elemento; a última dimensão varia mais rápido.
@@ -90,7 +90,7 @@ fn offset(dims: &[(i32, i32)], at: &[i64]) -> Res<usize> {
     Ok(o)
 }
 
-fn encode(dims: &[(i32, i32)], v: &[Value]) -> Res<Arc<Blob>> {
+pub(crate) fn encode(dims: &[(i32, i32)], v: &[Value]) -> Res<Arc<Blob>> {
     let mut b = vec![dims.len() as u8];
     for (l, u) in dims {
         b.extend(l.to_le_bytes());
