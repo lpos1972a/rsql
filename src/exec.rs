@@ -319,6 +319,7 @@ impl Att {
     pub fn write_else<T>(&self, c: &Ctx, t: &Table, mut op: impl FnMut() -> Result<T, Conflict>, busy: impl Fn(u64) -> Error) -> Res<Option<T>> {
         let wait = |h: u64| self.db.wait_tx(c.tx.id, h, c.tx.mode.timeout, &self.cancel);
         let blocked = |e: &Error| e.is("lock_conflict") || e.is("lock_timeout");
+        c.tx.check_room()?;
         loop {
             match op() {
                 Ok(v) => return Ok(Some(v)),

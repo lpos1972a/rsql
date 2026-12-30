@@ -32,6 +32,8 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 | `--data DIR` | diretório dos bancos e dos usuários |
 | `--restrict` | recusa bancos fora desse diretório (recomendado em rede) |
 | `--require-crypt` | recusa conexões sem cifra |
+| `--cache MB` | memória para dados lidos do disco (padrão 512) |
+| `--tx-memory MB` | limite das mudanças ainda não confirmadas (padrão: conforme a memória da máquina) |
 | `--no-sync` | não espera o disco no commit |
 
 ## O que funciona
@@ -52,7 +54,9 @@ Sem `RSQL_PASSWORD`, a primeira execução gera e mostra uma senha para o SYSDBA
 
 - **Arquivos do Firebird.** O RSQL não abre `.fdb` do Firebird nem lê ou grava `.fbk` do `gbak`; tem formato próprio.
   Para migrar, extraia o script com `isql -x` e copie os dados por um cliente.
-- **Dados maiores que a memória.** As tabelas ficam em RAM; o disco guarda o log e os instantâneos. O banco precisa caber na memória.
+- **Transações maiores que a memória.** O banco pode ser maior que a memória, mas o que uma transação alterou fica em RAM
+  até o commit. Passado o limite de `--tx-memory`, a instrução falha com erro. Também ficam em RAM os grupos de `GROUP BY`,
+  as funções de janela, o índice das junções por hash e as tabelas temporárias.
 - **Colunas `ARRAY`.** São recusadas.
 - **`EXECUTE STATEMENT ... ON EXTERNAL` e `AS USER`**, tabelas externas, UDR e UDF, filtros de blob.
 - **Replicação, shadows, cifra do banco em disco, `nbackup` incremental, trace por serviço.**
@@ -70,8 +74,25 @@ Diferenças de comportamento conhecidas:
 
 ## Armazenamento
 
-Cada commit é gravado em um log com soma de verificação e sincronizado com o disco antes da resposta. Ao abrir, o RSQL
-carrega o último instantâneo e reaplica o log, descartando um registro final incompleto. As versões de linha (MVCC) ficam em memória.
+O arquivo do banco é uma árvore B com cópia na escrita (crate [`redb`](https://crates.io/crates/redb)). A memória guarda só um cache
+e as versões recentes dos registros (MVCC). Cada commit é gravado em um log com soma de verificação e sincronizado com o disco
+antes da resposta. De tempos em tempos um checkpoint leva as mudanças ao arquivo, sem parar o servidor. Ao abrir depois de uma
+queda, o RSQL reaplica o log e descarta um registro final incompleto. Ordenações, `DISTINCT` e junções grandes usam arquivos
+temporários no diretório do banco.
+
+Bancos criados pela primeira versão são convertidos na primeira abertura. O original fica ao lado, com o sufixo `.v1`, e pode ser
+apagado depois de conferido o resultado.
+
+Medição com 10 milhões de linhas (arquivo de 5 GB), servidor limitado a 1 GB de memória e `--cache 256`, em 4 núcleos:
+
+| Operação | Tempo |
+|---|---|
+| Carga, com commit a cada 100 mil linhas | 69 s |
+| Busca por chave primária | 1 ms |
+| Agregação da tabela inteira | 10 s |
+| Criação de um índice | 19 s |
+| Ordenação da tabela inteira | 44 s |
+| Junção da tabela com metade dela mesma | 49 s |
 
 ## Testes
 
@@ -80,6 +101,7 @@ cargo test                                            # motor, sem rede
 ISC_PASSWORD=senha tests/golden.sh 127.0.0.1/3050     # compara com saídas de um Firebird real (requer isql)
 python3 tests/crash.py target/release/rsqld           # mata o servidor gravando e confere os dados (requer firebirdsql)
 python3 tests/sessions.py 3050 /tmp/s.fdb             # cenários com várias conexões
+python3 tests/stress.py 3050                          # gravações, leituras, índices e checkpoints ao mesmo tempo
 ```
 
 Resultados desta versão:
@@ -89,6 +111,7 @@ Resultados desta versão:
 | Saída do isql contra o Firebird 5.0.4 (2.216 linhas) | 20 linhas diferentes, em `psql`, `feat` e `priv` |
 | Testes do driver Python `firebirdsql` 1.5.2 | todos passam, exceto 17 que usam `ARRAY` |
 | Queda forçada durante gravações concorrentes, 6 rodadas | nenhum commit confirmado perdido |
+| Gravações, leituras e troca de índices simultâneas | nenhum resultado parcial |
 
 ## Organização do código
 
@@ -97,7 +120,8 @@ Resultados desta versão:
 | `lexer`, `parser`, `parser_ddl`, `ast` | texto SQL para árvore |
 | `compile`, `optimizer`, `plan`, `exec`, `agg` | compilação, plano e execução |
 | `psql`, `dml`, `ddl`, `stmt` | procedimentos, escrita, definição de dados e controle |
-| `store`, `catalog`, `sys` | transações, log, catálogo e tabelas de sistema |
+| `store`, `disk` | transações, versões, log, arquivo do banco, cache e arquivos temporários |
+| `catalog`, `sys` | catálogo e tabelas de sistema |
 | `value`, `decimal`, `datetime`, `charset`, `pattern`, `funcs` | tipos e funções |
 | `server`, `wire`, `srp`, `blr`, `events`, `sec` | rede, autenticação, eventos e usuários |
 

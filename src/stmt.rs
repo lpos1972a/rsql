@@ -230,18 +230,19 @@ impl Att {
         self.depth.set(0);
         let t = self.stmt_timeout.get();
         self.deadline.set((t > 0).then(|| Instant::now() + Duration::from_millis(t as u64)));
-        if p.version != self.catalog().version && !matches!(p.what, What::Simple(_)) {
-            let n = self.compile(&p.sql, None)?;
-            if n.cols.len() == p.cols.len() && n.params.len() == p.params.len() {
-                *p = Arc::new(n);
-            }
-        }
-        let v = self.bind(p, params)?;
         let mut tries = 0;
         loop {
+            // A visão vem antes da conferência: o que for eliminado depois dela é preservado.
             let c = Ctx::new(tx);
+            if p.version != self.catalog().version && !matches!(p.what, What::Simple(_)) {
+                let n = self.compile(&p.sql, None)?;
+                if n.cols.len() == p.cols.len() && n.params.len() == p.params.len() {
+                    *p = Arc::new(n);
+                }
+            }
+            let v = self.bind(p, params.clone())?;
             let sp = tx.mark("");
-            match self.begin_stmt(p, &c, v.clone()) {
+            match self.begin_stmt(p, &c, v) {
                 Ok(c) => return Ok(c),
                 Err(e) => {
                     tx.rollback_to(&sp);

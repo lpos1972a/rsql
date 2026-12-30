@@ -162,3 +162,39 @@ fn durability() {
     check(&a, "select count(*) from ped", "3");
     check(&a, "insert into ped(cli,v) values(1,1) returning id", "4");
 }
+
+/// Volume maior que o cache: checkpoints, ordenação, junção e distintos passando pelo disco.
+#[test]
+fn larger_than_cache() {
+    rsql::disk::set_cache(16 << 20);
+    rsql::disk::set_tx_memory(24 << 20);
+    let e = Env::new("volume");
+    let db = e.create();
+    let a = e.att(&db);
+    let fill = |from: i32, to: i32| format!("execute block as declare i int={from}; begin while (i<{to}) do begin insert into g values(:i, mod(:i*7919,20011), lpad('',300,'t'||:i)); i=i+1; end end");
+    all(&a, &["create table g(id int not null primary key, k int, s varchar(300))"]);
+    for b in 0..12 {
+        all(&a, &[&fill(b * 5000, (b + 1) * 5000)]);
+    }
+    all(&a, &["create index gk on g(k)"]);
+    let conf = |a: &Att| {
+        check(a, "select count(*), sum(id), count(distinct k) from g", "60000,1799970000,20011");
+        check(a, "select first 2 skip 40000 k, id from g order by s, id", &{
+            let mut v: Vec<(String, i32)> = (0..60000).map(|i| (format!("t{i}").repeat(300).chars().take(300).collect(), i)).collect();
+            v.sort();
+            v[40000..40002].iter().map(|(_, i)| format!("{},{i}", (*i as i64 * 7919) % 20011)).collect::<Vec<_>>().join("|")
+        });
+        check(a, "select count(*) from (select distinct k, s from g) x", "60000");
+        check(a, "select count(*), sum(b.id) from g a join (select s, id from g where mod(id,2)=0) b on b.s=a.s", "30000,899970000");
+        check(a, "select list(id) from (select id from g where k=5 order by id) x", "5155,25166,45177");
+    };
+    conf(&a);
+    // Uma transação grande demais é recusada e não deixa rastro.
+    fails(&a, "update g set s=lpad('',300,'z'||id)", "uncommitted changes exceed");
+    conf(&a);
+    drop(a);
+    db.close().unwrap();
+    db.shutdown();
+    let db = e.open("t.fdb");
+    conf(&e.att(&db));
+}

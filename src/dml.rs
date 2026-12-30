@@ -1,5 +1,6 @@
 //! INSERT, UPDATE, DELETE, MERGE e UPDATE OR INSERT, com restrições e gatilhos.
 
+use crate::disk::Stash;
 use crate::ast::*;
 use crate::catalog::*;
 use crate::compile::*;
@@ -856,7 +857,7 @@ impl Run<'_, '_> {
                 Src::Values(v) => self.act(f, None, Ins(cols, v)),
                 Src::Query(q) => {
                     // Lê toda a origem antes de gravar: a instrução não vê o próprio efeito.
-                    let mut rows = vec![];
+                    let (mut rows, mut blobs) = (Stash::<Saved>::new(&att.db.work_dir()), vec![]);
                     let mut c = Cur::new(&q.plan);
                     c.open(att, f)?;
                     while c.next(att, f)? {
@@ -864,17 +865,20 @@ impl Run<'_, '_> {
                         for e in &q.outs {
                             v.push(att.eval(e, f)?);
                         }
-                        rows.push(v);
+                        rows.push(&mut blobs, vec![Some(Rec::of(v))])?;
                     }
-                    for v in rows {
-                        self.insert(f, cols, v.into_iter().map(Some).collect())?;
+                    for i in 0..rows.len() {
+                        let r = rows.get(&blobs, i)?;
+                        let v = r.iter().flatten().flat_map(|r| r.row.iter().cloned().map(Some)).collect();
+                        self.insert(f, cols, v)?;
                     }
                     Ok(())
                 }
             },
             Kind::Change { plan, slots, action } => {
-                let rows = self.collect(f, plan, slots)?;
-                for r in rows {
+                let (rows, blobs) = self.collect(f, plan, slots)?;
+                for i in 0..rows.len() {
+                    let r = rows.get(&blobs, i)?;
                     self.load(f, slots, &r)?;
                     self.act(f, f.slots[t.slot].clone(), of(action))?;
                 }
@@ -901,7 +905,7 @@ impl Run<'_, '_> {
                 let mut s = BTreeSet::new();
                 plan.slots(&mut s);
                 let s: Vec<Slot> = s.into_iter().collect();
-                let rows = self.collect(f, plan, &s)?;
+                let (rows, blobs) = self.collect(f, plan, &s)?;
                 if rows.len() > 1 && t.view.is_none() {
                     return Err(gds("sing_select_err"));
                 }
@@ -909,16 +913,18 @@ impl Run<'_, '_> {
                     f.slots[t.slot] = None;
                     return self.insert(f, cols, v);
                 }
-                for r in rows {
+                for i in 0..rows.len() {
+                    let r = rows.get(&blobs, i)?;
                     self.load(f, &s, &r)?;
                     self.act(f, f.slots[t.slot].clone(), of(action))?;
                 }
                 Ok(())
             }
             Kind::Merge { plan, slots, source, whens } => {
-                let rows = self.collect(f, plan, slots)?;
+                let (rows, blobs) = self.collect(f, plan, slots)?;
                 let mut seen = HashSet::new();
-                for r in rows {
+                for i in 0..rows.len() {
+                    let r = rows.get(&blobs, i)?;
                     for (s, x) in slots.iter().zip(&r) {
                         f.slots[*s] = x.clone();
                     }
@@ -948,14 +954,14 @@ impl Run<'_, '_> {
             }
         }
     }
-    fn collect(&self, f: &mut Frame, plan: &Arc<Plan>, slots: &[Slot]) -> Res<Vec<Saved>> {
-        let mut rows = vec![];
+    fn collect(&self, f: &mut Frame, plan: &Arc<Plan>, slots: &[Slot]) -> Res<(Stash<Saved>, Vec<Arc<Blob>>)> {
+        let (mut rows, mut blobs) = (Stash::new(&self.att.db.work_dir()), vec![]);
         let mut c = Cur::new(plan);
         c.open(self.att, f)?;
         while c.next(self.att, f)? {
-            rows.push(slots.iter().map(|s| f.slots[*s].clone()).collect());
+            rows.push(&mut blobs, slots.iter().map(|s| f.slots[*s].clone()).collect())?;
         }
-        Ok(rows)
+        Ok((rows, blobs))
     }
     /// Versão atual do registro, que um gatilho pode ter mudado durante a instrução.
     fn fresh(&self, f: &Frame, r: Rec) -> Res<Option<Rec>> {

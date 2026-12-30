@@ -57,6 +57,46 @@ pub fn work_mem() -> usize {
     BUDGET.load(AO::Relaxed) / 8
 }
 
+static TX_MEMORY: AtomicUsize = AtomicUsize::new(0);
+pub fn set_tx_memory(bytes: usize) {
+    TX_MEMORY.store(bytes.max(1 << 20), AO::Relaxed);
+}
+/// Limite das mudanças não confirmadas; sem configuração, três quartos da memória da máquina ou
+/// do contêiner, descontado o cache.
+pub fn tx_memory() -> usize {
+    match TX_MEMORY.load(AO::Relaxed) {
+        0 => {
+            let n = (machine_memory() / 4 * 3).saturating_sub(BUDGET.load(AO::Relaxed)).max(64 << 20);
+            TX_MEMORY.store(n, AO::Relaxed);
+            n
+        }
+        n => n,
+    }
+}
+fn machine_memory() -> usize {
+    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let mut m = 4 << 30;
+    if let Some(kb) = read("/proc/meminfo").lines().find_map(|l| l.strip_prefix("MemTotal:")?.trim().strip_suffix("kB")?.trim().parse::<usize>().ok()) {
+        m = kb << 10;
+    }
+    for l in read("/proc/self/cgroup").lines() {
+        let mut f = l.splitn(3, ':').skip(1);
+        let (Some(kind), Some(path)) = (f.next(), f.next()) else { continue };
+        let (root, file) = match kind {
+            "" => ("/sys/fs/cgroup", "memory.max"),
+            k if k.split(',').any(|k| k == "memory") => ("/sys/fs/cgroup/memory", "memory.limit_in_bytes"),
+            _ => continue,
+        };
+        // Dentro de um contêiner, o próprio grupo costuma aparecer na raiz.
+        for p in [format!("{root}{path}/{file}"), format!("{root}/{file}")] {
+            if let Ok(n) = read(&p).trim().parse::<usize>() {
+                m = m.min(n);
+            }
+        }
+    }
+    m
+}
+
 // ---------------------------------------------------------------- arquivo
 
 #[derive(Debug)]

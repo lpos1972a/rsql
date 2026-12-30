@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering as AO};
+use std::sync::atomic::{AtomicUsize, AtomicBool, AtomicI64, AtomicU64, Ordering as AO};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
@@ -116,6 +116,8 @@ impl From<Error> for Conflict {
 const BASE: u64 = 0;
 /// Transação das versões recuperadas do log.
 const REPLAYED: u64 = 1;
+/// Memória das mudanças não confirmadas de todos os bancos.
+static UNCOMMITTED: AtomicUsize = AtomicUsize::new(0);
 const ACTIVE: u64 = 0;
 const DEAD: u64 = u64::MAX;
 
@@ -185,6 +187,8 @@ pub struct Db {
     trash: Mutex<Vec<String>>,
     /// Índices construídos na base por transações ainda não confirmadas.
     pending: Mutex<BTreeSet<u32>>,
+    /// Índices eliminados: commit que os eliminou, tabela e número.
+    retired: Mutex<Vec<(u64, Arc<Table>, u32)>>,
     pub atts: Mutex<BTreeMap<u64, MonAtt>>,
     pub path: PathBuf,
     tip: RwLock<Tip>,
@@ -576,7 +580,8 @@ impl Table {
     ) -> Res<Option<(Box<[u8]>, u64)>> {
         let t = self.read();
         let tip = rd!(db.tip);
-        let Some(ix) = t.indexes.iter().find(|i| i.id == index) else { return Ok(None) };
+        // Um resultado parcial seria pior que o erro.
+        let ix = t.indexes.iter().find(|i| i.id == index).ok_or_else(|| gds("obj_in_use").s("INDEX"))?;
         let mut it = t.index_entries(ix, &r.lo, r.hi.as_deref(), after, rev)?;
         let mut last: Option<(u64, Arc<disk::Block>)> = None;
         let mut n = 0;
@@ -789,7 +794,9 @@ impl Table {
     /// Cria e preenche um índice; falha em duplicidade.
     pub fn add_index(&self, db: &Db, tx: u64, id: u32, unique: bool, key: KeyFn) -> Result<(), Conflict> {
         // A parte da base exige exclusividade com o checkpoint, que não pode esperar pela tabela.
-        let state = self.read().disk.as_ref().is_some_and(|d| d.count > 0).then(|| lock(&db.state));
+        // Por isso a leitura termina antes da espera.
+        let stored = self.read().disk.as_ref().is_some_and(|d| d.count > 0);
+        let state = stored.then(|| lock(&db.state));
         let mut t = wr!(self.data);
         if state.is_none() && t.disk.as_ref().is_some_and(|d| d.count > 0) {
             drop(t);
@@ -903,6 +910,8 @@ impl Table {
 pub struct Undo {
     table: Arc<Table>,
     recno: u64,
+    /// Memória que a mudança ocupa.
+    size: usize,
 }
 
 /// Efeito de DDL sobre o armazenamento, para desfazer ou concluir no fim da transação.
@@ -960,7 +969,25 @@ impl Tx {
         Snap { tx: self.id, cn: g.cn }
     }
     pub fn log(&self, table: &Arc<Table>, recno: u64) {
-        lock(&self.undo).push(Undo { table: table.clone(), recno });
+        let size = {
+            let t = table.read();
+            let v = t.rows.get(&recno);
+            let new = v.and_then(|v| v.data.as_ref()).map_or(0, disk::row_size);
+            // Textos que não mudaram são compartilhados entre a versão nova e a anterior.
+            let old = v.and_then(|v| v.prev.as_ref()?.data.as_ref()).map_or(0, |r| if new == 0 { disk::row_size(r) } else { r.len() * std::mem::size_of::<Value>() });
+            // O registro ainda vai ao log em cópia, e cada índice guarda as chaves.
+            new * 2 + old + 250 + 150 * t.indexes.len()
+        };
+        UNCOMMITTED.fetch_add(size, AO::Relaxed);
+        lock(&self.undo).push(Undo { table: table.clone(), recno, size });
+    }
+    /// Recusa novas mudanças quando as não confirmadas, que só existem em memória, são demais.
+    pub fn check_room(&self) -> Res<()> {
+        let max = disk::tx_memory();
+        if UNCOMMITTED.load(AO::Relaxed) > max && self.undo_len() > 0 {
+            return Err(gds("virmemexh").gds("random").s(format!("uncommitted changes exceed {} MB, commit more often or raise --tx-memory", max >> 20)));
+        }
+        Ok(())
     }
     pub fn undo_len(&self) -> usize {
         lock(&self.undo).len()
@@ -980,6 +1007,7 @@ impl Tx {
                 if l.len() <= s.undo { None } else { l.pop() }
             };
             let Some(u) = u else { break };
+            UNCOMMITTED.fetch_sub(u.size, AO::Relaxed);
             u.table.undo(self.id, u.recno);
         }
         let fx: Vec<_> = {
@@ -1097,6 +1125,7 @@ impl Db {
             state: Mutex::default(),
             trash: Mutex::default(),
             pending: Mutex::default(),
+            retired: Mutex::default(),
             tip: RwLock::new(Tip { base: REPLAYED + 1, states: VecDeque::new(), last_cn: 1 }),
             tables: RwLock::default(),
             gens: RwLock::default(),
@@ -1373,6 +1402,7 @@ impl Db {
             *lock(&tx.effects) = effects;
             return Err(e);
         }
+        UNCOMMITTED.fetch_sub(undo.iter().map(|u| u.size).sum(), AO::Relaxed);
         if prepared {
             tx.prepared.store(false, AO::Release);
             lock(&self.limbo).remove(&tx.id);
@@ -1388,7 +1418,15 @@ impl Db {
                             trash.extend(t.read().indexes.iter().map(|i| format!("i{}", i.id)));
                         }
                     }
-                    DdlEffect::DroppedIndex(t, id) => t.drop_index(self, *id),
+                    DdlEffect::DroppedIndex(t, id) if t.temp => t.drop_index(self, *id),
+                    DdlEffect::DroppedIndex(t, id) => {
+                        // Continua em dia enquanto alguma visão anterior puder estar lendo por ele.
+                        if let Some(i) = wr!(t.data).indexes.iter_mut().find(|i| i.id == *id) {
+                            i.unique = false;
+                        }
+                        let cn = rd!(self.tip).last_cn + 1;
+                        lock(&self.retired).push((cn, t.clone(), *id));
+                    }
                     DdlEffect::CreatedIndex(_, id) => {
                         lock(&self.pending).remove(id);
                     }
@@ -1429,6 +1467,13 @@ impl Db {
     /// Coleta versões antigas já inalcançáveis.
     pub fn collect(&self, max: usize) {
         let oldest = self.oldest();
+        let gone: Vec<_> = {
+            let mut r = lock(&self.retired);
+            let (gone, keep) = r.drain(..).partition(|r| r.0 <= oldest);
+            *r = keep;
+            gone
+        };
+        gone.iter().for_each(|(_, t, id)| t.drop_index(self, *id));
         for _ in 0..max {
             let item = {
                 let mut g = lock(&self.gc);
@@ -1474,18 +1519,24 @@ impl Db {
             wal.file = Some(OpenOptions::new().create(true).append(true).open(self.wal_path(wal.seq))?);
         }
         let Some(f) = wal.file.as_mut() else { return Ok(()) };
-        let mut rec = Vec::with_capacity(buf.len() + 8);
-        put_u32(&mut rec, buf.len() as u32);
-        put_u32(&mut rec, crc32fast::hash(&buf));
-        rec.extend(buf);
+        let mut head = Vec::with_capacity(8);
+        let size = u32::try_from(buf.len()).map_err(|_| gds("virmemexh").gds("random").s("transaction log record exceeds 4 GB"))?;
+        put_u32(&mut head, size);
+        put_u32(&mut head, crc32fast::hash(&buf));
         let len = f.metadata()?.len();
-        let r = f.write_all(&rec).and_then(|()| if self.sync { f.sync_data() } else { Ok(()) });
+        let r = if buf.len() < 1 << 16 {
+            head.extend_from_slice(&buf);
+            f.write_all(&head)
+        } else {
+            f.write_all(&head).and_then(|()| f.write_all(&buf))
+        };
+        let r = r.and_then(|()| if self.sync { f.sync_data() } else { Ok(()) });
         if let Err(e) = r {
             // Não deixa meio registro para trás.
             let _ = f.set_len(len);
             return Err(e.into());
         }
-        wal.bytes += rec.len() as u64;
+        wal.bytes += buf.len() as u64 + 8;
         Ok(())
     }
 
@@ -1941,6 +1992,7 @@ impl Db {
         let _state = lock(&self.state);
         let limbo = std::mem::take(&mut *lock(&self.limbo));
         drop(limbo);
+        lock(&self.retired).clear();
         for (_, t) in wr!(self.tables).drain() {
             let mut d = wr!(t.data);
             d.disk = None;
